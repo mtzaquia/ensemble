@@ -1,5 +1,13 @@
 # Release notes
 
+## Unreleased
+
+- Loadable sources can implement `viewDataReceive(_:into:)` to apply multiple presentation
+  changes for one element, such as a retained value followed by a refresh failure.
+- The `receive:` argument on `@ViewDataSource(updates:)` and `@ViewDataSource(id:updates:)`
+  is deprecated and ignored. Move element handling to the source's `viewDataReceive(_:into:)`
+  or derive presentation state from the property's `latestValue` and `phase`.
+
 ## v3.0.0
 
 - Declare model-owned sources with `@ViewDataSource`, with automatic connection from

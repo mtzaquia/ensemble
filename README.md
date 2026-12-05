@@ -122,8 +122,9 @@ Cold sources fetch through their sequence and resubscribe when `await entries.re
 Use `@ViewDataSource(updates:)` when the producer owns its cached value, update sequence, and load
 policies. Its `ViewDataLoadableSource` conformance supplies the seed on first read. Connection
 subscribes and calls `viewDataLoad(.initial)`, and later reloads and retries pass `.reload(reason)` to
-the same producer. See the [loadable sources guide](docs/source-backed-data.md#loadable-sources) for a
-Continuum conformance.
+the same producer. The producer applies each element through `viewDataReceive(_:into:)`, which
+defaults to applying `viewDataUpdate(for:)`. The [loadable sources guide](docs/source-backed-data.md#loadable-sources)
+shows a Continuum conformance and how to present a refresh failure alongside retained data.
 
 Source properties are get-only and seeded on first read. Reads stay passive. `AsyncContent`
 requests connection when rendered; badges and conditional gates can connect from model startup:
@@ -139,8 +140,9 @@ func start() {
 `data.connect()` is synchronous and idempotent. It schedules startup outside the current call stack.
 Hot sources only subscribe on connection. Once connected, all consumers share
 the connection until the model is released.
-Macro callbacks receive the weakly held model, including `receive(owner, element, sink)`.
-The optional adapter is unnecessary for ordinary `Result` streams. In `@Observable` models, put `@ObservationIgnored` after `@ViewDataSource`.
+Macro callbacks receive the weakly held model. For `make:` sources, use `receive(owner, element, sink)`
+to adapt custom elements. Ordinary `Result` streams have a default adapter. In `@Observable` models,
+put `@ObservationIgnored` after `@ViewDataSource`.
 
 For a screen with several independent chunks, request them together:
 

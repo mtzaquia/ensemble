@@ -126,11 +126,19 @@ public struct ViewDataSourceMacro: AccessorMacro, PeerMacro {
         return (variable, name, type.trimmedDescription)
     }
 
+    private static func effectiveArguments(_ node: AttributeSyntax) -> [LabeledExprSyntax] {
+        guard case .argumentList(let arguments) = node.arguments else { return [] }
+        if arguments.contains(where: { $0.label?.text == "updates" }) {
+            return arguments.filter { $0.label?.text != "receive" }
+        }
+        return Array(arguments)
+    }
+
     private static func arguments(
         _ node: AttributeSyntax,
         context: some MacroExpansionContext
     ) -> [String: String] {
-        guard case .argumentList(let arguments) = node.arguments else { return [:] }
+        let arguments = effectiveArguments(node)
         let model = context.lexicalContext.first!.cast(ClassDeclSyntax.self)
         let generics = model.genericParameterClause.map { clause in
             "<" + clause.parameters.map {
@@ -153,7 +161,7 @@ public struct ViewDataSourceMacro: AccessorMacro, PeerMacro {
     }
 
     private static func validateCallbacks(_ node: AttributeSyntax) throws {
-        guard case .argumentList(let arguments) = node.arguments else { return }
+        let arguments = effectiveArguments(node)
         if arguments.contains(where: { $0.label?.text == "updates" }),
            let initial = arguments.first(where: { $0.label?.text == "initial" }) {
             throw DiagnosticsError(diagnostics: [Diagnostic(
@@ -231,10 +239,7 @@ public struct ViewDataSourceMacro: AccessorMacro, PeerMacro {
         }
         let sourceArguments: String
         if let updates = args["updates"] {
-            sourceArguments = """
-            updates: \(updates),
-            receive: \(args["receive"] ?? "nil")
-            """
+            sourceArguments = "updates: \(updates)"
         } else if let make = args["make"] {
             let receive = args["receive"].flatMap { $0 == "nil" ? nil : $0 }
                 ?? "{ _, result, sink in sink.receive(result) }"

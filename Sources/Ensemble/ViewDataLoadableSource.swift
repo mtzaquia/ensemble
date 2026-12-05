@@ -69,14 +69,27 @@ public nonisolated protocol ViewDataLoadableSource<Value> {
     /// iterator creation, or buffer or replay updates until the subscription is ready.
     @MainActor func viewDataUpdates() -> Updates
 
-    /// Translates a native element into a presentation update.
+    /// Translates a native element into the single update used by the default receiver.
     @MainActor func viewDataUpdate(for element: Updates.Element) -> ViewDataUpdate<Value>
+
+    /// Applies a native element to the destination.
+    ///
+    /// The default applies ``viewDataUpdate(for:)``. Implement this method when one element
+    /// carries several changes, such as a retained value followed by a refresh failure.
+    /// Each sink call applies synchronously while the connection is current.
+    @MainActor func viewDataReceive(_ element: Updates.Element, into sink: ViewDataSink<Value>)
 
     /// Requests work and awaits its completion. Publish outcomes through the update sequence.
     ///
     /// Ensemble cancels the task when the connection is replaced or the model is released.
     /// The producer owns cancellation and overlapping request policy.
     @MainActor func viewDataLoad(_ request: ViewDataLoadRequest) async
+}
+
+extension ViewDataLoadableSource {
+    public func viewDataReceive(_ element: Updates.Element, into sink: ViewDataSink<Value>) {
+        sink.receive(viewDataUpdate(for: element))
+    }
 }
 
 extension ViewDataLoadableSource where Self: AsyncSequence, Updates == Self {

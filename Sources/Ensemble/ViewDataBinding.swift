@@ -109,8 +109,7 @@ final class ViewDataBinding<Value> {
         id: @escaping @MainActor (Owner) -> ID,
         initialID: ID,
         source: Source,
-        updates: @escaping @MainActor (Owner) -> Source,
-        receive: (@MainActor (Owner, Source.Updates.Element, ViewDataSink<Value>) -> Void)?
+        updates: @escaping @MainActor (Owner) -> Source
     ) {
         let prepare: @MainActor (Source) -> LoadableSource = { [weak owner] source in
             LoadableSource(
@@ -120,10 +119,8 @@ final class ViewDataBinding<Value> {
                     guard binding.accepts(revision) else { return }
                     binding.consume(subscription, revision: revision) { element, sink in
                         guard let owner else { return }
-                        if let receive {
-                            receive(owner, element, sink)
-                        } else {
-                            sink.receive(source.viewDataUpdate(for: element))
+                        withExtendedLifetime(owner) {
+                            source.viewDataReceive(element, into: sink)
                         }
                     }
                 },

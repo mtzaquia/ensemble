@@ -155,30 +155,46 @@ public macro ViewDataSource<Owner: AnyObject, ID: Equatable, Value, Source: Asyn
 /// First access creates a dormant producer and seeds the stable `ViewData` from its availability.
 /// Connecting subscribes to that producer and requests its initial load. Reload and retry ask
 /// the same producer for a reload, resubscribing first if the sequence completed.
+/// The producer applies each element through ``ViewDataLoadableSource/viewDataReceive(_:into:)``.
 ///
-/// - Parameters:
-///   - updates: A prompt factory for a producer whose construction starts no work.
-///   - receive: An optional owner-aware override for applying the producer's native elements.
+/// - Parameter updates: A prompt factory for a producer whose construction starts no work.
 @attached(accessor, names: named(get))
 @attached(peer, names: prefixed(_))
 public macro ViewDataSource<Owner: AnyObject, Source: ViewDataLoadableSource>(
-    updates: @escaping @MainActor (Owner) -> Source,
-    receive: (@MainActor (Owner, Source.Updates.Element, ViewDataSink<Source.Value>) -> Void)? = nil
+    updates: @escaping @MainActor (Owner) -> Source
 ) = #externalMacro(module: "EnsembleMacros", type: "ViewDataSourceMacro")
 
 /// Declares a loadable producer selected by an observable identity key path.
 ///
 /// A new identity gets its own producer, cache seed, and initial load. Its availability replaces
 /// the previous identity's presentation, including when the new producer has no cached value.
+/// The producer applies each element through ``ViewDataLoadableSource/viewDataReceive(_:into:)``.
 ///
 /// - Parameters:
 ///   - id: A key-path literal projecting the connection's `Equatable` identity from its owner.
 ///   - updates: A prompt factory for a producer whose construction starts no work.
-///   - receive: An optional owner-aware override for applying the producer's native elements.
+@attached(accessor, names: named(get))
+@attached(peer, names: prefixed(_))
+public macro ViewDataSource<Owner: AnyObject, ID: Equatable, Source: ViewDataLoadableSource>(
+    id: KeyPath<Owner, ID>,
+    updates: @escaping @MainActor (Owner) -> Source
+) = #externalMacro(module: "EnsembleMacros", type: "ViewDataSourceMacro")
+
+/// Declares a fixed loadable producer with a legacy `receive:` argument, which is ignored.
+@available(*, deprecated, message: "The receive: closure is ignored. The source's viewDataReceive(_:into:) applies each element.")
+@attached(accessor, names: named(get))
+@attached(peer, names: prefixed(_))
+public macro ViewDataSource<Owner: AnyObject, Source: ViewDataLoadableSource>(
+    updates: @escaping @MainActor (Owner) -> Source,
+    receive: (@MainActor (Owner, Source.Updates.Element, ViewDataSink<Source.Value>) -> Void)?
+) = #externalMacro(module: "EnsembleMacros", type: "ViewDataSourceMacro")
+
+/// Declares an identity-selected loadable producer with a legacy `receive:` argument, which is ignored.
+@available(*, deprecated, message: "The receive: closure is ignored. The source's viewDataReceive(_:into:) applies each element.")
 @attached(accessor, names: named(get))
 @attached(peer, names: prefixed(_))
 public macro ViewDataSource<Owner: AnyObject, ID: Equatable, Source: ViewDataLoadableSource>(
     id: KeyPath<Owner, ID>,
     updates: @escaping @MainActor (Owner) -> Source,
-    receive: (@MainActor (Owner, Source.Updates.Element, ViewDataSink<Source.Value>) -> Void)? = nil
+    receive: (@MainActor (Owner, Source.Updates.Element, ViewDataSink<Source.Value>) -> Void)?
 ) = #externalMacro(module: "EnsembleMacros", type: "ViewDataSourceMacro")

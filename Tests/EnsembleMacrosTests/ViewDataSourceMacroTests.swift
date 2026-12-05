@@ -124,12 +124,13 @@ struct ViewDataSourceMacroTests {
         )
     }
 
-    @Test("Loadable sources forward the producer", arguments: [false, true])
-    func loadableExpansion(_ keyed: Bool) {
+    @Test("Loadable sources forward only the producer",
+          arguments: ["", ", receive: nil", ", receive: { _, _, sink in sink.reset() }"], [false, true])
+    func loadableExpansion(_ adapter: String, _ keyed: Bool) {
         assertMacroExpansion(
             """
             class Model {
-                @ViewDataSource(\(keyed ? "id: \\.filterID, " : "")updates: { (model: Self) in model.producer() })
+                @ViewDataSource(\(keyed ? "id: \\.filterID, " : "")updates: { (model: Self) in model.producer() }\(adapter))
                 var value: ViewData<Int>
             }
             """,
@@ -146,8 +147,7 @@ struct ViewDataSourceMacroTests {
                             },
                             updates: { (model: Model) in
                                 model.producer()
-                            },
-                            receive: nil
+                            }
                         )
                         _value = __macro_local_4datafMu_
                         return __macro_local_4datafMu_.data

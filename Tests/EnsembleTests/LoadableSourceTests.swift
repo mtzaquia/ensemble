@@ -283,16 +283,60 @@ struct LoadableSourceTests {
         #expect(source.requests == [.initial, .reload(.userInitiated)])
     }
 
-    @Test("A fixed source can override native element handling")
-    func customReceive() async throws {
+    @Test("Deprecated loadable adapters defer to the producer", arguments: [false, true])
+    func ignoresDeprecatedAdapter(keyed: Bool) async throws {
         let model = LoadableModel()
         defer { withExtendedLifetime(model) {} }
-        let data = model.adapted
+        let data = keyed ? model.keyedAdapted : model.adapted
         let source = try #require(model.producers.first)
         try await load(data, source: source, at: 0)
         try await observeChange(in: data) { source.send(.outcome(.success(42))) }
-        #expect(model.received == [42])
-        #expect(data.latestValue == .available(84))
+        #expect(model.received.isEmpty)
+        #expect(data.latestValue == .available(42))
+    }
+
+    @Test("A single native element can replace the value and report failure synchronously")
+    func receivesValueAndFailure() async throws {
+        let model = CompoundLoadModel()
+        defer { withExtendedLifetime(model) {} }
+        let data = model.data
+        let source = model.source
+        data.connect()
+        try await source.events.wait(.started(0))
+        try await observeChange(in: data) { source.updates.continuation.yield(.value(42)) }
+        #expect(data.latestValue == .available(42))
+
+        source.didReceiveFailure = { [weak data] in
+            #expect(data?.latestValue == .available(7))
+            #expect(data?.phase.kind == .failure)
+        }
+        source.updates.continuation.yield(.failedRefresh(retaining: 7, Offline()))
+        try await source.events.wait(.finished(0))
+        #expect(data.latestValue == .available(7))
+        #expect(data.phase.kind == .failure)
+    }
+
+    @Test("A sink retained by a loadable producer cannot update a replacement connection")
+    func ignoresReplacedSink() async throws {
+        let model = CompoundLoadModel()
+        defer { withExtendedLifetime(model) {} }
+        let data = model.data
+        let source = model.source
+        data.connect()
+        try await source.events.wait(.started(0))
+        source.updates.continuation.yield(.failedRefresh(retaining: 7, Offline()))
+        try await source.events.wait(.finished(0))
+        let obsoleteSink = try #require(source.lastSink)
+
+        let replacement = CompoundLoadProducer()
+        model.source = replacement
+        try await replacement.events.wait(.started(0))
+        try await observeChange(in: data) { replacement.updates.continuation.yield(.value(42)) }
+        obsoleteSink.receive(Result<Int, Never>.success(99))
+        obsoleteSink.receive(Result<Int, Offline>.failure(Offline()))
+        obsoleteSink.reset()
+        #expect(data.latestValue == .available(42))
+        #expect(data.phase.kind == .success)
     }
 
     private func load(_ data: ViewData<Int>, source: LoadProducer<Int>, at index: Int) async throws {
@@ -340,14 +384,16 @@ private final class LoadableModel {
 
     @ViewDataSource(
         updates: { (model: Self) in model.makeProducer() },
-        receive: { model, element, sink in
-            if case .outcome(.success(let value)) = element {
-                model.received.append(value)
-                sink.receive(Result<Int, Never>.success(value * 2))
-            }
-        }
+        receive: { model, element, sink in model.applyLegacyAdapter(element, into: sink) }
     )
     @ObservationIgnored var adapted: ViewData<Int>
+
+    @ViewDataSource(
+        id: \.id,
+        updates: { (model: Self) in model.makeProducer() },
+        receive: { model, element, sink in model.applyLegacyAdapter(element, into: sink) }
+    )
+    @ObservationIgnored var keyedAdapted: ViewData<Int>
 
     @ViewDataSource(
         make: { (model: Self) in model.hotUpdates.stream },
@@ -364,9 +410,63 @@ private final class LoadableModel {
         events.record(.started(producers.count - 1))
         return producer
     }
+
+    private func applyLegacyAdapter(_ element: NativeUpdate<Int>, into sink: ViewDataSink<Int>) {
+        if case .outcome(.success(let value)) = element {
+            received.append(value)
+            sink.receive(Result<Int, Never>.success(value * 2))
+        }
+    }
 }
 
 private struct Offline: Error {}
+
+@Observable
+private final class CompoundLoadModel {
+    var source = CompoundLoadProducer()
+    var sourceID: ObjectIdentifier { ObjectIdentifier(source) }
+
+    @ViewDataSource(id: \.sourceID, updates: { (model: Self) in model.source })
+    @ObservationIgnored var data: ViewData<Int>
+}
+
+private final class CompoundLoadProducer: ViewDataLoadableSource {
+    enum Update: Sendable {
+        case value(Int)
+        case failedRefresh(retaining: Int, Offline)
+    }
+
+    let updates = AsyncStream<Update>.makeStream()
+    let events = LoadEvents()
+    var didReceiveFailure: (() -> Void)?
+    private(set) var lastSink: ViewDataSink<Int>?
+
+    var availability: ViewDataAvailability<Int> { .unavailable }
+    func viewDataUpdates() -> AsyncStream<Update> { updates.stream }
+
+    func viewDataUpdate(for element: Update) -> ViewDataUpdate<Int> {
+        switch element {
+        case .value(let value): .result(.success(value))
+        case .failedRefresh(_, let error): .result(.failure(error))
+        }
+    }
+
+    func viewDataReceive(_ element: Update, into sink: ViewDataSink<Int>) {
+        if case .failedRefresh(let value, _) = element {
+            sink.receive(Result<Int, Never>.success(value))
+            sink.receive(viewDataUpdate(for: element))
+            lastSink = sink
+            didReceiveFailure?()
+            events.record(.finished(0))
+        } else {
+            sink.receive(viewDataUpdate(for: element))
+        }
+    }
+
+    func viewDataLoad(_ request: ViewDataLoadRequest) async {
+        events.record(.started(0))
+    }
+}
 
 private enum NativeUpdate<Value: Sendable>: Sendable {
     case outcome(Result<Value, any Error>)

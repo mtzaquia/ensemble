@@ -76,7 +76,8 @@ an explicit refresh; cold sources begin loading on activation. Reload preserves 
 A [loadable producer](source-backed-data.md#loadable-sources) supplies its availability on first
 read. On connection, Ensemble subscribes and requests `.initial`. A bare reload joins that request
 while it is running. Later reloads and retries reuse the producer, resubscribing if needed.
-Reload waits for the load action, and the stream stays active.
+Reload waits for the load action, and the stream stays active. The producer applies each element
+through `viewDataReceive(_:into:)`.
 
 ### Reload reasons
 
@@ -122,7 +123,7 @@ request. Awaiting that earlier request can finish while the newer request contin
 
 ## Adapt source-specific updates
 
-Use the macro's `receive` adapter to translate application-defined update types:
+Use the `make:` macro's `receive` adapter to translate application-defined update types.
 
 ```swift
 enum EntriesUpdate {

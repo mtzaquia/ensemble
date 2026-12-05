@@ -101,10 +101,37 @@ The new identity's cached value is more appropriate than the previous identity's
 success. An unavailable seed clears that success. `initial:` belongs to the `make:`
 initializer. The `updates:` initializer always seeds from the producer.
 
-The default adapter applies `ViewDataUpdate.result` as a success or retained-value failure.
-A `.reset` clears presentation. Provide `receive` to handle native elements and owner-side
-effects. The override is responsible for applying the outcome to its sink. Reload returns when
-the producer's load returns, and streamed results may still arrive afterward.
+Ensemble calls the producer's `viewDataReceive(_:into:)` for each accepted element. The default
+applies `viewDataUpdate(for:)`. A success replaces the value, a failure preserves the latest
+successful value, and a reset clears presentation. Reload returns when the producer's load
+returns, and streamed results may still arrive afterward.
+
+### Present a retained value after a failed refresh
+
+Implement `viewDataReceive(_:into:)` when a native element carries both a retained value
+and a refresh error. Apply the value first, then the failure. The implementation below
+uses the source's `viewDataUpdate(for:)` for ordinary results and resets.
+
+```swift
+@MainActor
+func viewDataReceive(_ element: PurchaseUpdate, into sink: ViewDataSink<[Purchase]>) {
+  switch element {
+  case .refreshFailed(let retainedPurchases, let error):
+    sink.receive(.result(.success(retainedPurchases)))
+    sink.receive(.result(.failure(error)))
+  default:
+    sink.receive(viewDataUpdate(for: element))
+  }
+}
+```
+
+Each sink call applies synchronously and publishes its own change. At the end of those two
+calls, `latestValue` contains the retained purchases and `phase` is `.failure`. A sink from
+a replaced or cancelled connection ignores further calls.
+
+The deprecated `receive:` argument on `updates:` declarations is ignored. Move element
+handling to the producer's `viewDataReceive(_:into:)`. Derive presentation state from
+`latestValue` and `phase`, and handle effects tied to individual events in the producer or model.
 
 ### Adapt a third-party producer
 
@@ -172,7 +199,7 @@ replacement connection on the main actor. Identity is checked before accepting s
 sinks, retries, or reloads. Several synchronous changes can coalesce into one replacement.
 
 `make` runs untracked, including synchronous reads and nested observation inside third-party
-producers. Reads in `initial`, `refresh`, `receive`, and asynchronous iteration do not become
+producers. Reads in `initial`, `refresh`, `receive`, `viewDataReceive`, and asynchronous iteration do not become
 connection dependencies either. With no `id`, there is no automatic rebinding. Cold reloads and
 retries invoke the latest factory; hot ones refresh the existing subscription, reconnecting if it
 has completed.
@@ -226,8 +253,8 @@ publish model mutations from a view's `body`.
 
 ## Adapt source-specific updates
 
-Result streams need no adapter. For application-defined update types, translate them with the owner
-and a connection-scoped sink:
+`make:` declarations have a default adapter for result streams. For application-defined update
+types, translate them with the owner and a connection-scoped sink.
 
 ```swift
 @ViewDataSource(
@@ -293,8 +320,8 @@ Once connected, the source lives with the model. No consumer leases or view disa
 are needed. Repeated reads or connection requests do not restart a completed sequence.
 
 Use `.onChange(of: data.latestValue)` for view-local reactions to `Equatable` state changes.
-It does not connect the source and may coalesce updates. Use `receive` for each accepted source
-event and model effects.
+It does not connect the source and may coalesce updates. For per-element handling, use the
+producer's `viewDataReceive(_:into:)` with `updates:`, or the `receive:` adapter with `make:`.
 
 ## Migrate from v2
 

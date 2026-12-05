@@ -22,7 +22,7 @@
 
 /// Applies a source-specific binding update to presentation state.
 ///
-/// Ensemble supplies a sink to a `@ViewDataSource` adapter.
+/// Ensemble supplies a sink to a loadable producer or a `@ViewDataSource(make:)` adapter.
 /// Its actions are ignored after source inputs change or the connection is cancelled.
 @MainActor
 public struct ViewDataSink<Value> {
