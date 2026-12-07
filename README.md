@@ -37,7 +37,7 @@ Package Manager.
 
 ```swift
 dependencies: [
-  .package(url: "https://github.com/mtzaquia/ensemble.git", from: "3.0.0"),
+  .package(url: "https://github.com/mtzaquia/ensemble.git", from: "3.1.0"),
 ]
 ```
 

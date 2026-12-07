@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## v3.1.0
 
 - Loadable sources can implement `viewDataReceive(_:into:)` to apply multiple presentation
   changes for one element, such as a retained value followed by a refresh failure.
