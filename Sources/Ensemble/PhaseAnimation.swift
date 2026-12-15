@@ -29,6 +29,7 @@ struct AsyncContentAnimations: Equatable {
 
 extension EnvironmentValues {
     @Entry var ensembleAnimations: AsyncContentAnimations? = nil
+    @Entry var ensemblePhaseTransition: AnyTransition? = nil
     @Entry var ensemblePhaseAnimation: Animation? = nil
 }
 
@@ -69,6 +70,20 @@ extension View {
             .transaction { transaction in
                 applyAsyncContentAnimation(transaction.asyncContentAnimation, to: &transaction)
             }
+    }
+
+    /// Sets the insertion and removal transition for descendant ``AsyncContent`` presentations.
+    ///
+    /// An explicit transition gives the placeholder its own identity, so its local state is
+    /// discarded when real content arrives. Latest and retained content keep the same identity.
+    /// A transition with its own animation uses that timing for the effect. Otherwise it uses
+    /// the phase transaction supplied by ``asyncContentAnimations(phase:content:)`` or the caller.
+    ///
+    /// - Parameter transition: The effect for placeholder, content and failure views, or `nil`
+    ///   to clear an inherited effect and restore the default shared content identity.
+    /// - Returns: A view with the transition configured for its async content.
+    public func phaseTransition(_ transition: AnyTransition?) -> some View {
+        environment(\.ensemblePhaseTransition, transition)
     }
 
     /// Sets the animation used when descendant async content changes phase.

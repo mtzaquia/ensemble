@@ -411,6 +411,60 @@ struct AsyncContentAnimationTests {
         #expect(try await !observeMovement(host, marker: immediate, from: secondPosition))
     }
 
+    @Test("Only an explicit transition separates placeholder state from real content",
+          arguments: [false, true])
+    func placeholderIdentity(separate: Bool) async throws {
+        let data = ViewData<Int>()
+        let probe = AnimationProbe()
+        let host = makeHost(
+            AsyncContent(data, placeholder: 0) { value, source in
+                IdentityProbe(value: source == .retained ? -1 : value, probe: probe)
+            }
+            .phaseTransition(separate ? .opacity : nil)
+        )
+        try await render(host) { probe.contains(0) }
+        let placeholder = try #require(probe.tag(for: 0))
+        data.set(1)
+        try await render(host) { probe.contains(1) }
+        let content = try #require(probe.tag(for: 1))
+        #expect((placeholder != content) == separate)
+        data.beginLoading()
+        try await render(host) { probe.contains(-1) }
+        #expect(probe.tag(for: -1) == content)
+        data.set(2)
+        try await render(host) { probe.contains(2) }
+        #expect(probe.tag(for: 2) == content)
+    }
+
+    @Test("An attached transition animation can opt into or out of failure presentation motion",
+          arguments: [false, true])
+    func transitionTiming(attached: Bool) async throws {
+        let data = ViewData<Int>()
+        let probe = AnimationProbe()
+        let fade = FadeProbe()
+        let transition = AnyTransition.modifier(
+            active: ProbeFade(opacity: 0, probe: fade),
+            identity: ProbeFade(opacity: 1, probe: fade)
+        )
+        let host = makeHost(
+            AsyncContent(data, retaining: .unlessFailure) { value, _ in
+                ProbeView(value: value, probe: probe)
+            } failure: { _, _ in
+                ProbeView(value: -1, probe: probe)
+            }
+            .phaseTransition(transition.animation(attached ? .linear(duration: 0.3) : nil))
+            .asyncContentAnimations(phase: attached ? nil : .easeInOut(duration: 0.3))
+        )
+        let window = show(host)
+        defer { window.orderOut(nil) }
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(100))
+        data.fail(AnimationError.expected)
+        try await render(host) { probe.contains(-1) }
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(fade.interpolated == attached)
+    }
+
     private func makeHost<Content: View>(_ fixture: Content) -> NSHostingView<Content> {
         let host = NSHostingView(rootView: fixture)
         host.frame = NSRect(x: 0, y: 0, width: 320, height: 400)
@@ -522,6 +576,35 @@ private struct CallerTransactionKey: TransactionKey {
     static let defaultValue = 0
 }
 
+private struct IdentityProbe: View {
+    let value: Int
+    let probe: AnimationProbe
+    @State private var identity = UUID()
+
+    var body: some View {
+        ProbeView(value: value, tag: identity.uuidString, probe: probe)
+    }
+}
+
+private final class FadeProbe {
+    var interpolated = false
+}
+
+@Animatable
+private struct ProbeFade: ViewModifier {
+    var opacity: Double
+    @AnimatableIgnored var probe: FadeProbe
+
+    func body(content: Content) -> some View {
+        let _ = recordInterpolation()
+        content.opacity(opacity)
+    }
+
+    private func recordInterpolation() {
+        if opacity > 0 && opacity < 1 { probe.interpolated = true }
+    }
+}
+
 private final class AnimationProbe {
     private var samples: [(value: Int, tag: String, animation: Animation?, callerValue: Int)] = []
 
@@ -535,6 +618,10 @@ private final class AnimationProbe {
 
     func animation(for value: Int, tag: String? = nil) -> Animation? {
         samples.first { $0.value == value && (tag == nil || $0.tag == tag) }?.animation
+    }
+
+    func tag(for value: Int) -> String? {
+        samples.first { $0.value == value }?.tag
     }
 
     func callerValue(for value: Int) -> Int? {

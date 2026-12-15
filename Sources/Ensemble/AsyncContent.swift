@@ -243,7 +243,8 @@ struct AsyncContentPresentation<Value> {
 /// presentation changes and updates within visible content independently. Both default to the
 /// caller's transaction. An ancestor controls insertion or removal of the entire instance.
 ///
-/// Latest, retained and placeholder values share content identity.
+/// Latest, retained and placeholder values share content identity by default. Apply
+/// `phaseTransition(_:)` to transition between placeholder, real content and failure views.
 ///
 /// Rendering source-backed data requests its connection, even when the initial presentation is
 /// hidden. Source startup is scheduled outside view rendering and remains owned by the model;
@@ -253,6 +254,7 @@ public struct AsyncContent<Value, Content: View, FailureContent: View>: View {
     private let loadingPolicy: AsyncContentLoadingPolicy<Value>
     private let failureRendering: AsyncContentFailureRendering
     @Environment(\.ensembleAnimations) private var animations
+    @Environment(\.ensemblePhaseTransition) private var phaseTransition
     @Environment(\.ensemblePhaseAnimation) private var legacyAnimation
     @State private var observation = AsyncContentObservation()
     private let content: (Value, AsyncContentSource) -> Content
@@ -281,6 +283,7 @@ public struct AsyncContent<Value, Content: View, FailureContent: View>: View {
             presentationRevision: snapshot.revision,
             phase: snapshot.phase,
             phaseAnimation: lifecycleAnimation,
+            transition: phaseTransition,
             content: content,
             failureContent: failureContent
         )
@@ -514,6 +517,7 @@ private struct AsyncContentRenderer<Value, Content: View, FailureContent: View>:
     let presentationRevision: ViewDataPresentationRevision
     let phase: AsyncContentPhase
     let phaseAnimation: Animation?
+    let transition: AnyTransition?
     let content: (Value, AsyncContentSource) -> Content
     let failureContent: (any Error, ViewDataRetryAction?) -> FailureContent
 
@@ -523,9 +527,23 @@ private struct AsyncContentRenderer<Value, Content: View, FailureContent: View>:
             case .hidden:
                 EmptyView()
             case .content(let value, let source):
-                content(value, source)
+                if let transition {
+                    // Separate structural branches allow a real placeholder transition while
+                    // keeping the latest and retained subtree stable across refreshes.
+                    if source == .placeholder {
+                        content(value, source).transition(transition)
+                    } else {
+                        content(value, source).transition(transition)
+                    }
+                } else {
+                    content(value, source)
+                }
             case .failure(let error, let retryAction):
-                failureContent(error, retryAction)
+                if let transition {
+                    failureContent(error, retryAction).transition(transition)
+                } else {
+                    failureContent(error, retryAction)
+                }
             }
         }
         .transaction(value: phase) { transaction in
