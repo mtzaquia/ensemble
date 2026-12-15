@@ -31,8 +31,8 @@ struct IndependentSectionsExample: View {
         List {
             AsyncContent(
                 viewModel.activity,
-                loading: .placeholder(SampleEntry.placeholders),
-                failure: .failureContent
+                placeholder: SampleEntry.placeholders,
+                retaining: .unlessFailure
             ) { entries, source in
                 Section {
                     SampleEntryRows(entries: entries, source: source)
@@ -50,11 +50,7 @@ struct IndependentSectionsExample: View {
                 }
             }
 
-            AsyncContent(
-                viewModel.account,
-                loading: .retained,
-                failure: .retained
-            ) { entries, source in
+            AsyncContent(viewModel.account) { entries, source in
                 Section {
                     SampleEntryRows(entries: entries, source: source)
                 } header: {
@@ -71,16 +67,14 @@ struct IndependentSectionsExample: View {
                 }
             }
 
-            AsyncContent(
-                viewModel.tip,
-                loading: .hidden,
-                failure: .failureContent
-            ) { tip, source in
-                Section {
-                    Text(tip)
-                        .accessibilityIdentifier(SampleAppAccessibility.independentSectionsTip)
-                } header: {
-                    sectionHeader("Tip", source: source)
+            AsyncContent(viewModel.tip, retaining: .unlessFailure) { tip, source in
+                if source == .latest {
+                    Section {
+                        Text(tip)
+                            .accessibilityIdentifier(SampleAppAccessibility.independentSectionsTip)
+                    } header: {
+                        sectionHeader("Tip", source: source)
+                    }
                 }
             } failure: { error, retry in
                 Section {

@@ -184,17 +184,25 @@ the section in `if source == .latest` inside the content builder.
 The standard initializer preserves the domain type. For `ViewData<Value?>`, its builder therefore
 receives `Value?`, including a successful `nil`.
 
-Use `unwrapping:` when the builder should run only for non-`nil` values:
+Use `unwrapping:` to give the builder a non-optional value. You can omit either the placeholder
+or the failure builder, or both.
 
 ```swift
-AsyncContent(unwrapping: viewModel.profile) { profile, source in
+AsyncContent(
+  unwrapping: viewModel.profile,
+  placeholder: Profile.placeholder
+) { profile, source in
   ProfileCard(profile: profile, source: source)
+} failure: { error, _ in
+  Text(error.localizedDescription)
 }
 ```
 
-A successful `nil` remains `.success` in `ViewData`, but renders as hidden through this initializer.
-A retained `nil` is likewise unavailable to the builder; an explicit non-optional placeholder can
-still render while empty or loading.
+With the default `.always`, a failed refresh keeps the last non-`nil` profile visible if it
+is still the latest value. A successful `nil` clears the visible profile and leaves the phase
+at `.success`. The next refresh can show the placeholder. If that refresh fails, the failure
+builder appears because there is no profile to retain. Pass `retaining: .unlessFailure` to
+show the failure view even when a profile is available.
 
 Inspect `phase` for lifecycle and `latestValue` for successful-result availability.
 `.available(nil)` means the source succeeded with no domain value; `.unavailable` means no

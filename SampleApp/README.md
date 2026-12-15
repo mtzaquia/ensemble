@@ -65,8 +65,9 @@ Its stream emits `Result<[SampleEntry], SampleFailure>` directly.
 
 1. The snapshot row reads the personal cache while the producer is dormant.
 2. Choose **Show entries**. Rendering `AsyncContent` subscribes and requests the initial load.
-3. Choose **Reload** to simulate a failure. The snapshot row keeps the loaded value. **Retry**
-   refreshes the same producer.
+3. Choose **Reload** to simulate a failure. The snapshot row keeps the loaded value. The entries
+   section uses `retaining: .unlessFailure` to show the error and **Retry** in place of the rows.
+   Retry refreshes the same producer.
 4. Choose **Switch account**. The work producer begins with an unavailable seed and loads its own
    entries. Switch back to repeat the personal account flow.
 
@@ -107,7 +108,8 @@ Pull-to-refresh and the **Reload every section** button pass `.userInitiated`.
 
 1. Cached account rows are ready on the first paint.
 2. The initial batch requests all three sections concurrently. Activity succeeds while account and
-   tip fail. Activity renders immediately; cached account rows remain visible.
+   tip fail. Activity renders immediately. The default `.always` retention keeps the cached
+   account rows visible even though the section has a failure builder.
 3. Retry the tip alone. Its request recovers without changing account or activity.
 4. Choose **Reload every section** or pull to refresh. The next batch recovers the account too.
 
@@ -125,7 +127,7 @@ The model keeps receiving updates afterward. Each section has its own state and 
 
 Launch `UI_TESTING --scenario=cached-refresh` for deterministic UI assertions, or open Cached
 refresh from the catalog without `UI_TESTING` for normal interaction. The sample starts with seeded
-successful rows and uses `loading: .placeholder(...)` plus `failure: .retained`.
+successful rows and uses `placeholder:` with its default retention of `.always`.
 
 1. Choose **Manual**, then **Refresh successfully**. The source badge becomes Retained. Read and
    tap the existing rows: they stay visible and interactive for the entire request, with no timer

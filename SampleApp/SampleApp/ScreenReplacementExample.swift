@@ -31,8 +31,8 @@ struct ScreenReplacementExample: View {
         ZStack {
             AsyncContent(
                 viewModel.entries,
-                loading: .placeholder(SampleEntry.placeholders),
-                failure: .failureContent
+                placeholder: SampleEntry.placeholders,
+                retaining: .unlessFailure
             ) { entries, source in
                 List {
                     SampleEntryRows(entries: entries, source: source)
