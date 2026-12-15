@@ -21,56 +21,50 @@
 //
 
 extension Ensemble {
-    /// Calls each source's reload concurrently and waits for every request action.
+    /// Reloads each distinct source concurrently and waits for every request.
     ///
-    /// Sources may hold different value types. Each call has the same behavior as
-    /// ``ViewData/reload()``. Source connections belong to their models and keep delivering updates
-    /// after the requests finish.
-    ///
-    /// Each source handles its own results, failures, and resets. A failure does not cancel sibling
-    /// requests or throw from the batch. Completion means every request action finished; streamed
-    /// outcomes may be delivered separately while the owning model remains alive.
-    /// Caller cancellation propagates to outstanding work.
-    /// Producers remain responsible for cooperative cancellation and update delivery.
-    ///
-    /// Repeated instances are reloaded once. Unmanaged data, disabled reloads, an empty batch, and
-    /// already-cancelled calls do nothing. No persistent context or registration is created.
+    /// Each source follows ``ViewData/reload()``, including sharing startup work.
+    /// Failures stay local to each source. Caller cancellation propagates to outstanding
+    /// requests. Streamed updates may arrive after the batch returns.
     ///
     /// ```swift
     /// await Ensemble.reload(model.profile, model.activity, model.notifications)
     /// ```
     ///
-    /// - Parameter sources: The independent `ViewData` instances to reload.
+    /// - Parameter sources: Independent sources, which may hold different value types.
     @MainActor
     public static func reload<each Value>(_ sources: repeat ViewData<each Value>) async {
-        await reload(reason: nil, repeat each sources)
+        await reload(trigger: .standard, repeat each sources)
     }
 
-    /// Calls each source's reasoned reload concurrently and waits for every request action.
+    /// Reloads each distinct source concurrently with the same explicit reason.
     ///
-    /// Each source behaves as it would for an individual `reload(reason)` call. Repeated
-    /// instances reload once.
+    /// Each source follows ``ViewData/reload(_:)``. The batch waits for every request.
+    ///
+    /// - Parameters:
+    ///   - reason: The reason to pass to each producer or refresh action.
+    ///   - sources: Independent sources, which may hold different value types.
     @MainActor
     public static func reload<each Value>(
         _ reason: ViewDataReloadReason,
         _ sources: repeat ViewData<each Value>
     ) async {
-        await reload(reason: reason, repeat each sources)
+        await reload(trigger: .explicit(reason), repeat each sources)
     }
 
     @MainActor
     private static func reload<each Value>(
-        reason: ViewDataReloadReason?,
+        trigger: EnsembleReloadTrigger,
         _ sources: repeat ViewData<each Value>
     ) async {
         guard !Task.isCancelled else { return }
         await withTaskGroup(of: Void.self) { group in
             var identities: Set<ObjectIdentifier> = []
-            func enqueue<Chunk>(_ source: ViewData<Chunk>) {
-                guard identities.insert(ObjectIdentifier(source)).inserted else { return }
-                group.addTask { await source.reload(reason: reason) }
+            for source in repeat each sources {
+                guard let binding = source.binding, binding.canReload else { continue }
+                guard identities.insert(ObjectIdentifier(source)).inserted else { continue }
+                group.addTask { await binding.reload(trigger) }
             }
-            repeat enqueue(each sources)
         }
     }
 }

@@ -146,37 +146,33 @@ extension ViewData {
         binding?.connect()
     }
 
-    /// Requests another result from the model-owned source.
+    /// Reloads the current source, sharing startup work when possible.
     ///
-    /// Hot sources receive their refresh action; cold sources resubscribe. This signals the
-    /// producer and awaits its refresh action. Cold sources await the replacement sequence's
-    /// completion; use a refresh action for ongoing streams. Cancelling a cold reload cancels
-    /// that request's connection without ending the model-owned source configuration. The first
-    /// explicit cold reload joins a pending initial load; later reloads resubscribe.
-    /// Calling before connection ensures startup before requesting work.
-    /// Finishing a hot refresh settles its loading phase if it is still current. Its subscription
-    /// keeps delivering updates afterward. Reading the property or
-    /// presenting it in another view does not restart a completed sequence.
-    /// New loadable reloads and hot refreshes receive `.automatic`. A loadable source
-    /// joins an in-flight initial load, including when this call starts its connection.
-    /// Subsequent reloads reuse the producer, resubscribing if needed. Outcomes arrive separately.
-    /// Unmanaged data, released owners, reload-disabled sources, and cancelled calls remain inert.
-    /// Use ``Ensemble/reload(_:)`` to run several reload calls concurrently.
+    /// This connects the source if needed. The declaration determines what the call awaits.
+    ///
+    /// - `make:` waits for the sequence to finish. The first reload for an identity can
+    ///   join its pending sequence before it delivers an update. Later reloads resubscribe.
+    /// - `make:refresh:` awaits the refresh action with `.automatic`.
+    /// - `updates:` starts or joins the producer's `.initial` request. After startup it
+    ///   awaits `.reload(.automatic)` on the same producer.
+    ///
+    /// Streamed updates can arrive after a refresh or producer action returns. Cancellation
+    /// propagates to the request. A cancelled cold request stops its sequence.
+    /// Unmanaged data, released owners, disabled reloads, and already-cancelled calls do nothing.
+    ///
+    /// Use ``reload(_:)`` to send a specific reason or ``Ensemble/reload(_:)`` for a batch.
     public func reload() async {
-        await reload(reason: nil)
+        await binding?.reload(.standard)
     }
 
-    /// Requests another result with the specified reason.
+    /// Reloads the current source with an explicit reason.
     ///
-    /// A loadable source receives `.reload(reason)`, including on first connection. A
-    /// request already in flight can continue alongside it according to the producer's
-    /// overlap policy. A hot refresh receives the reason as its second argument.
-    /// Cold sources keep their usual resubscription behavior.
+    /// A producer receives `.reload(reason)` even on first connection or during an initial load.
+    /// Use ``reload()`` to share that work. A `refresh:` action receives the reason directly.
+    /// Cold sequences take no reason and follow the same rules as ``reload()``.
+    ///
+    /// - Parameter reason: Use `.userInitiated` for a gesture or `.automatic` for an app request.
     public func reload(_ reason: ViewDataReloadReason) async {
-        await reload(reason: reason)
-    }
-
-    func reload(reason: ViewDataReloadReason?) async {
-        await binding?.reload(reason: reason)
+        await binding?.reload(.explicit(reason))
     }
 }

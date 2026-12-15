@@ -11,6 +11,8 @@
   See [migrating a v3.1 producer](docs/source-backed-data.md#migrate-a-v31-producer).
 - Ignore queued retries after a connection changes. Disabling reload preserves hot and cold startup.
 - Defer value comparisons until the first read of `latestValueRevision`.
+- The first cold reload after an identity change now shares the pending fetch until its first
+  update, avoiding a second subscription.
 
 ## v3.1.0
 

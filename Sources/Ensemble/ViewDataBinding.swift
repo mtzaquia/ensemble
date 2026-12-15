@@ -21,12 +21,28 @@
 //
 
 import Observation
-import os
 
-// The macro's owner-held storage controls this binding's lifetime. Connection revisions and
-// identity tracking reject obsolete producers, sinks, and retries independently of views.
+// A standard reload can share producer startup. An explicit reason must reach the producer,
+// even when that reason is automatic. Retry always represents a user action.
+enum EnsembleReloadTrigger: Equatable, Sendable {
+    case standard
+    case explicit(ViewDataReloadReason)
+    case retry
+
+    var reason: ViewDataReloadReason {
+        switch self {
+        case .standard: .automatic
+        case .explicit(let reason): reason
+        case .retry: .userInitiated
+        }
+    }
+}
+
+// The binding lives with the model. Identity observation and the selected producer survive
+// subscription completion. Each new subscription gets its own connection and request state.
 final class ViewDataBinding<Value> {
-    private typealias Connect = @MainActor (ViewDataBinding, UInt) -> Bool
+    private typealias Connection = ViewDataConnection<Value>
+    private typealias Connect = @MainActor (ViewDataBinding, Connection) -> Bool
 
     // Resolve weak owners before entering loading, then retain them only for the request.
     private enum ReloadBehavior {
@@ -44,7 +60,7 @@ final class ViewDataBinding<Value> {
     }
 
     private struct LoadableSource {
-        let subscribe: @MainActor (ViewDataBinding, UInt) -> Void
+        let subscribe: @MainActor (ViewDataBinding, Connection) -> Void
         let load: @MainActor (ViewDataLoadRequest) async -> Void
         var dormantSeed: (@MainActor () -> ViewDataAvailability<Value>)?
     }
@@ -57,21 +73,16 @@ final class ViewDataBinding<Value> {
     private weak var destination: ViewData<Value>?
     private var activationTask: Task<Void, Never>?
     private var isActive = true
-    private var canJoinInitialLoad = false
-    private var task: Task<Void, Never>?
-    private var retryTask: Task<Void, Never>?
-    private var retryRevision: UInt = 0
-    private var revision: UInt = 0
-    private(set) var isConnected = false
-    private var loadingToken: UInt?
     private var identityObservation: SourceValidity?
-    private var connectionValidity: SourceValidity?
-    private var needsRebind = false
     private var loadableSource: LoadableSource?
-    private var initialLoad: Task<Void, Never>?
-    private var loadTasks: [UInt: Task<Void, Never>] = [:]
+    private var connection: Connection?
 
-    var isRunning: Bool { task != nil }
+    // A retry may replace the subscription it originated from, so it belongs to the binding.
+    private var retryTask: Task<Void, Never>?
+
+    var isConnected: Bool { connection != nil }
+    var isRunning: Bool { connection?.subscription != nil }
+    var canReload: Bool { isActive && allowsReload }
 
     convenience init<Owner: AnyObject, ID: Equatable, Source: AsyncSequence>(
         destination: ViewData<Value>,
@@ -92,7 +103,7 @@ final class ViewDataBinding<Value> {
         } else {
             reloadBehavior = .resubscribe
         }
-        let connect = Self.connection(make: { [weak owner] in owner.map(make) }) { [weak owner] element, sink in
+        let connect = Self.subscription(make: { [weak owner] in owner.map(make) }) { [weak owner] element, sink in
             guard let owner else { return }
             receive(owner, element, sink)
         }
@@ -112,11 +123,11 @@ final class ViewDataBinding<Value> {
     ) {
         let prepare: @MainActor (Source) -> LoadableSource = { [weak owner] source in
             LoadableSource(
-                subscribe: { binding, revision in
-                    guard binding.accepts(revision) else { return }
+                subscribe: { binding, connection in
+                    guard binding.accepts(connection) else { return }
                     let subscription = SourceSubscription(iterator: source.viewDataUpdates().makeAsyncIterator())
-                    guard binding.accepts(revision) else { return }
-                    binding.consume(subscription, revision: revision) { element, sink in
+                    guard binding.accepts(connection) else { return }
+                    binding.consume(subscription, on: connection) { element, sink in
                         guard let owner else { return }
                         withExtendedLifetime(owner) {
                             source.viewDataReceive(element, into: sink)
@@ -129,19 +140,16 @@ final class ViewDataBinding<Value> {
         self.init(
             destination: destination, owner: owner, declaration: declaration, id: id,
             initialID: .some(initialID), reloadBehavior: .loadable, allowsReload: true
-        ) { [weak owner] binding, revision in
+        ) { [weak owner] binding, connection in
             if binding.loadableSource == nil {
                 guard let owner else { return false }
                 let source = updates(owner)
                 let availability = source.availability
-                guard binding.accepts(revision) else { return true }
+                guard binding.accepts(connection) else { return true }
                 binding.loadableSource = prepare(source)
-                switch availability {
-                case .available(let value): binding.destination?.set(value)
-                case .unavailable: binding.destination?.reset()
-                }
+                binding.destination?.replace(value: availability, error: nil)
             }
-            binding.loadableSource?.subscribe(binding, revision)
+            binding.loadableSource?.subscribe(binding, connection)
             return true
         }
         loadableSource = prepare(source)
@@ -188,71 +196,79 @@ final class ViewDataBinding<Value> {
     }
 
     private func activate(reason: EnsembleConnectionReason, startsInitialLoad: Bool = true) {
+        updateIdentityIfNeeded()
+        // Resolving the identity may have cancelled a queued retry. Leave the replacement
+        // to the observation callback in that case.
+        guard isActive, !Task.isCancelled, !isConnected || connection?.needsRebind == true else { return }
         activationTask?.cancel()
         activationTask = nil
-        guard isActive, !isConnected else { return }
-        updateIdentityIfNeeded()
-        guard isActive else { return }
-        start(reason: reason, startsInitialLoad: startsInitialLoad)
-        canJoinInitialLoad = task != nil
-    }
-
-    func reload(reason: ViewDataReloadReason?, trigger: EnsembleReloadTrigger = .reload) async {
-        guard allowsReload, !Task.isCancelled, isActive else { return }
-        activate(reason: .reload, startsInitialLoad: reason == nil)
-        guard isConnected, let destination else { return }
-        updateIdentityIfNeeded()
-        // Resolving a changed identity cancels the old connection's queued retry.
-        guard isActive, !Task.isCancelled else { return }
+        let reason: EnsembleConnectionReason = isConnected ? .identityChanged : reason
         switch reloadBehavior {
         case .resubscribe:
-            ensembleLog.ensembleDebug(.reloadRequested(
-                source: logSource, generation: revision, mode: .resubscribe, trigger: trigger
-            ))
-            if !needsRebind, canJoinInitialLoad, task != nil {
-                canJoinInitialLoad = false
-                ensembleLog.ensembleDebug(.reloadJoinedInitial(source: logSource, generation: revision))
-            } else {
-                reconnect(startsLoading: true, reason: needsRebind ? .identityChanged : .coldReload)
-            }
-            await waitForConnection(task)
-        case .refresh(let prepare):
-            guard let refresh = prepare(reason ?? .automatic) else { return }
-            ensembleLog.ensembleDebug(.reloadRequested(
-                source: logSource, generation: revision, mode: .refresh, trigger: trigger
-            ))
-            if needsRebind || task == nil || connectionValidity?.isValid == false {
-                reconnect(startsLoading: true, reason: needsRebind ? .identityChanged : .completedSource)
-            } else {
-                beginLoading()
-            }
-            let currentRevision = revision
-            let token = loadingToken
-            if isConnected { await refresh() }
-            if accepts(currentRevision), let token {
-                destination.finishLoading(token)
-                if loadingToken == token { loadingToken = nil }
-            }
+            reconnect(startsLoading: true, reason: reason)
+            connection?.canJoinInitialLoad = isRunning
+        case .refresh:
+            reconnect(startsLoading: false, reason: reason)
         case .loadable:
-            await reloadLoadable(reason: reason, trigger: trigger)
+            reconnect(startsLoading: false, reason: reason)
+            if startsInitialLoad { startLoad(.initial) }
         }
     }
 
-    private func reloadLoadable(reason: ViewDataReloadReason?, trigger: EnsembleReloadTrigger) async {
-        guard !Task.isCancelled else { return }
+    func reload(_ trigger: EnsembleReloadTrigger) async {
+        guard canReload, !Task.isCancelled else { return }
+        activate(reason: .reload, startsInitialLoad: trigger == .standard)
+        guard let connection, !connection.needsRebind, !Task.isCancelled else { return }
         ensembleLog.ensembleDebug(.reloadRequested(
-            source: logSource, generation: revision, mode: .loadable, trigger: trigger
+            source: logSource, generation: connection.generation, mode: reloadBehavior.logMode, trigger: trigger
         ))
-        if needsRebind { start(reason: .identityChanged, startsInitialLoad: reason == nil) }
+        switch reloadBehavior {
+        case .resubscribe:
+            await reloadCold(connection)
+        case .refresh(let prepare):
+            guard let refresh = prepare(trigger.reason) else { return }
+            await reloadHot(connection, refresh: refresh)
+        case .loadable:
+            await reloadLoadable(connection, trigger: trigger)
+        }
+    }
+
+    private func reloadCold(_ current: Connection) async {
+        if current.isValid, current.canJoinInitialLoad {
+            current.canJoinInitialLoad = false
+            ensembleLog.ensembleDebug(.reloadJoinedInitial(source: logSource, generation: current.generation))
+        } else {
+            reconnect(startsLoading: true, reason: .coldReload)
+        }
+        guard let connection else { return }
+        await connection.waitForColdRequest()
+        if Task.isCancelled, self.connection === connection {
+            ensembleLog.ensembleDebug(.bindingRequestCancelled(source: logSource, generation: connection.generation))
+            connection.cancel()
+        }
+    }
+
+    private func reloadHot(_ current: Connection, refresh: @MainActor () async -> Void) async {
+        if current.needsSubscription {
+            reconnect(startsLoading: true, reason: .completedSource)
+        } else {
+            current.beginLoading()
+        }
+        guard let connection, accepts(connection), let token = connection.loadingToken else { return }
+        await refresh()
+        if accepts(connection) { connection.finishLoading(token) }
+    }
+
+    private func reloadLoadable(_ connection: Connection, trigger: EnsembleReloadTrigger) async {
         let request: Task<Void, Never>?
-        if reason == nil, let initialLoad, !initialLoad.isCancelled {
-            ensembleLog.ensembleDebug(.reloadJoinedInitial(source: logSource, generation: revision))
+        if trigger == .standard, let initialLoad = connection.initialLoad, !initialLoad.isCancelled {
+            ensembleLog.ensembleDebug(.reloadJoinedInitial(source: logSource, generation: connection.generation))
             request = initialLoad
         } else {
-            if task == nil || connectionValidity?.isValid == false {
+            if connection.needsSubscription {
                 reconnect(startsLoading: false, reason: .completedSource)
             }
-            request = startLoad(.reload(reason ?? .automatic))
+            request = startLoad(.reload(trigger.reason))
         }
         guard let request else { return }
         await withTaskCancellationHandler {
@@ -262,215 +278,152 @@ final class ViewDataBinding<Value> {
         }
     }
 
+    @discardableResult
     private func startLoad(_ request: ViewDataLoadRequest) -> Task<Void, Never>? {
-        let currentRevision = revision
-        guard task != nil, accepts(currentRevision), let load = loadableSource?.load, let destination else { return nil }
+        guard let connection, connection.subscription != nil, accepts(connection),
+              let load = loadableSource?.load else { return nil }
         let seed = loadableSource?.dormantSeed?()
         if seed != nil {
-            guard accepts(currentRevision) else { return nil }
+            guard accepts(connection) else { return nil }
             loadableSource?.dormantSeed = nil
         }
-        let token = destination.beginLoading(seed: seed)
-        loadingToken = token
+        guard let token = connection.beginLoading(seed: seed) else { return nil }
         let loadTask = Task { [weak self] in
             defer {
-                if let self, self.accepts(currentRevision) {
-                    self.loadTasks[token] = nil
-                    if request == .initial { self.initialLoad = nil }
-                    if self.loadingToken == token { self.finishLoading() }
-                }
+                if self?.accepts(connection) == true { connection.finishLoad(request, token: token) }
             }
-            guard !Task.isCancelled, self?.accepts(currentRevision) == true else { return }
+            guard !Task.isCancelled, self?.accepts(connection) == true else { return }
             await load(request)
         }
-        loadTasks[token] = loadTask
+        connection.track(loadTask, token: token, request: request)
         return loadTask
     }
 
-    private func waitForConnection(_ connection: Task<Void, Never>?) async {
-        let currentRevision = revision
-        let validity = connectionValidity
-        await withTaskCancellationHandler {
-            await connection?.value
-        } onCancel: {
-            validity?.invalidate()
-            connection?.cancel()
-        }
-        if Task.isCancelled, revision == currentRevision {
-            ensembleLog.ensembleDebug(.bindingRequestCancelled(source: logSource, generation: currentRevision))
-            task = nil
-            destination?.removeRetryAction()
-            finishLoading()
-        }
-    }
-
     func cancel() {
+        guard isActive else { return }
         isActive = false
         activationTask?.cancel()
         activationTask = nil
         identityObservation?.invalidate()
         identityObservation = nil
-        needsRebind = false
         cancelRetry()
         disconnect(reason: .ownerReleased)
         loadableSource = nil
     }
 
-    private func start(reason: EnsembleConnectionReason, startsInitialLoad: Bool = true) {
-        switch reloadBehavior {
-        case .resubscribe:
-            reconnect(startsLoading: true, reason: reason)
-        case .refresh:
-            reconnect(startsLoading: false, reason: reason)
-        case .loadable:
-            reconnect(startsLoading: false, reason: reason)
-            if startsInitialLoad { initialLoad = startLoad(.initial) }
-        }
-    }
-
     private func reconnect(startsLoading: Bool, reason: EnsembleConnectionReason) {
-        needsRebind = false
+        let generation = (connection?.generation ?? 0) &+ 1
         disconnect(reason: .replaced)
         guard isActive, let destination else { return }
-        isConnected = true
-        connectionValidity = SourceValidity()
-        let currentRevision = revision
+        let connection = Connection(generation: generation, destination: destination)
+        self.connection = connection
         ensembleLog.ensembleDebug(.bindingStarted(
-            source: logSource, generation: currentRevision, reason: reason,
+            source: logSource, generation: generation, reason: reason,
             reload: allowsReload ? reloadBehavior.logMode : .disabled
         ))
         if allowsReload {
             destination.installRetryAction(ViewDataRetryAction { [weak self] in
-                guard let self, self.accepts(currentRevision) else { return }
-                self.retryTask?.cancel()
-                self.retryRevision &+= 1
-                let request = self.retryRevision
-                self.retryTask = Task { [weak self] in
-                    guard let self else { return }
-                    // Another reload can replace the connection without changing its identity.
-                    if self.revision == currentRevision {
-                        await self.reload(reason: .userInitiated, trigger: .retry)
-                    }
-                    if self.retryRevision == request { self.retryTask = nil }
-                }
+                self?.retry(connection)
             })
-        } else {
-            destination.removeRetryAction()
         }
-        if startsLoading { beginLoading() }
-        if !makeConnection(self, currentRevision), accepts(currentRevision) { disconnect(reason: .ownerReleased) }
+        if startsLoading { connection.beginLoading() }
+        if !makeConnection(self, connection), accepts(connection) { disconnect(reason: .ownerReleased) }
+    }
+
+    private func retry(_ connection: Connection) {
+        guard accepts(connection) else { return }
+        retryTask?.cancel()
+        retryTask = Task { [weak self] in
+            guard let self else { return }
+            // Cancelling the previous retry may already have stopped this cold subscription.
+            // The next retry can replace it, but must never replace a newer connection.
+            if self.connection === connection {
+                await self.reload(.retry)
+            }
+            if !Task.isCancelled { self.retryTask = nil }
+        }
     }
 
     private func disconnect(reason: EnsembleDisconnectionReason) {
-        let previousRevision = revision
-        canJoinInitialLoad = false
-        connectionValidity?.invalidate()
-        connectionValidity = nil
-        revision &+= 1
-        task?.cancel()
-        task = nil
-        for load in loadTasks.values { load.cancel() }
-        loadTasks.removeAll()
-        initialLoad = nil
-        guard isConnected else { return }
-        isConnected = false
-        destination?.removeRetryAction()
-        finishLoading()
-        ensembleLog.ensembleDebug(.bindingCancelled(source: logSource, generation: previousRevision, reason: reason))
+        guard let connection else { return }
+        self.connection = nil
+        connection.cancel()
+        ensembleLog.ensembleDebug(.bindingCancelled(source: logSource, generation: connection.generation, reason: reason))
     }
 
-    private func accepts(_ revision: UInt) -> Bool {
-        guard isActive, isConnected, self.revision == revision else { return false }
+    private func accepts(_ candidate: Connection) -> Bool {
+        guard connection === candidate else { return false }
         updateIdentityIfNeeded()
-        return isActive && !needsRebind && connectionValidity?.isValid == true
+        return candidate.isValid
     }
 
     private func updateIdentityIfNeeded() {
         guard isActive, identityObservation?.isValid != true else { return }
-        identityObservation?.invalidate()
         let observation = SourceValidity()
         identityObservation = observation
         let changed = observeIdentity { [weak self] in
             // Observation reports willSet. Compare after the setter, or before accepting a
             // subsequent callback. Equal IDs renew tracking without invalidating producer work.
             guard observation.invalidate() else { return }
-            Task { @MainActor [weak self] in self?.identityDidChange() }
+            Task { @MainActor [weak self] in self?.activate(reason: .identityChanged) }
         }
         guard let changed else { cancel(); return }
         if changed {
             loadableSource = nil
-            if isConnected {
-                needsRebind = true
-                connectionValidity?.invalidate()
+            if let connection {
+                connection.invalidateIdentity()
                 cancelRetry()
             }
-        } else if isConnected {
-            ensembleLog.ensembleDebug(.bindingIdentityUnchanged(source: logSource, generation: revision))
+        } else if let connection {
+            ensembleLog.ensembleDebug(.bindingIdentityUnchanged(source: logSource, generation: connection.generation))
         }
     }
 
-    private func identityDidChange() {
-        guard isActive else { return }
-        updateIdentityIfNeeded()
-        if isActive, needsRebind { start(reason: .identityChanged) }
-    }
-
-    private func beginLoading() {
-        loadingToken = destination?.beginLoading()
-    }
-
-    private func finishLoading() {
-        if let loadingToken { destination?.finishLoading(loadingToken) }
-        loadingToken = nil
-    }
-
-    private static func connection<Source: AsyncSequence>(
+    private static func subscription<Source: AsyncSequence>(
         make: @escaping @MainActor () -> Source?,
         receive: @escaping @MainActor (Source.Element, ViewDataSink<Value>) -> Void
     ) -> Connect {
-        { binding, revision in
+        { binding, connection in
             guard let source = make() else { return false }
-            guard binding.accepts(revision) else { return true }
-            binding.consume(source, revision: revision, receive: receive)
+            guard binding.accepts(connection) else { return true }
+            binding.consume(source, on: connection, receive: receive)
             return true
         }
     }
 
     private func consume<Source: AsyncSequence>(
         _ source: Source,
-        revision: UInt,
+        on connection: Connection,
         receive: @escaping @MainActor (Source.Element, ViewDataSink<Value>) -> Void
     ) {
         let sink = ViewDataSink<Value> { [weak self] change in
-            guard let self, self.accepts(revision), let destination = self.destination else { return }
-            self.canJoinInitialLoad = false
+            guard let self, self.accepts(connection), let destination = self.destination else { return }
+            connection.canJoinInitialLoad = false
             switch change {
             case .result(.success(let value)), .snapshot(.available(let value), nil):
-                ensembleLog.ensembleDebug(.bindingReceivedValue(source: self.logSource, generation: revision))
+                ensembleLog.ensembleDebug(.bindingReceivedValue(source: self.logSource, generation: connection.generation))
                 destination.set(value)
             case .result(.failure(let error)):
-                ensembleLog.ensembleDebug(.bindingReceivedFailure(source: self.logSource, generation: revision, error: error))
+                ensembleLog.ensembleDebug(.bindingReceivedFailure(source: self.logSource, generation: connection.generation, error: error))
                 destination.fail(error)
             case .snapshot(let value, let error?):
-                ensembleLog.ensembleDebug(.bindingReceivedFailure(source: self.logSource, generation: revision, error: error))
+                ensembleLog.ensembleDebug(.bindingReceivedFailure(source: self.logSource, generation: connection.generation, error: error))
                 destination.replace(value: value, error: error)
             case .reset, .snapshot(.unavailable, nil):
-                ensembleLog.ensembleDebug(.bindingReceivedReset(source: self.logSource, generation: revision))
+                ensembleLog.ensembleDebug(.bindingReceivedReset(source: self.logSource, generation: connection.generation))
                 destination.reset()
             }
         }
-        task = Task { [weak self] in
+        connection.subscription = Task { [weak self] in
             defer {
-                if let self, self.accepts(revision) {
-                    self.finishLoading()
-                    self.task = nil
-                    self.canJoinInitialLoad = false
-                    ensembleLog.ensembleDebug(.bindingCompleted(source: self.logSource, generation: revision))
+                if let self, self.accepts(connection) {
+                    connection.finishSubscription()
+                    ensembleLog.ensembleDebug(.bindingCompleted(source: self.logSource, generation: connection.generation))
                 }
             }
             do {
                 for try await element in source {
-                    guard !Task.isCancelled, self?.accepts(revision) == true else { return }
+                    guard !Task.isCancelled, self?.accepts(connection) == true else { return }
                     receive(element, sink)
                 }
             } catch is CancellationError {
@@ -483,7 +436,6 @@ final class ViewDataBinding<Value> {
     }
 
     private func cancelRetry() {
-        retryRevision &+= 1
         retryTask?.cancel()
         retryTask = nil
     }
@@ -499,21 +451,4 @@ private nonisolated struct SourceSubscription<AsyncIterator: AsyncIteratorProtoc
     let iterator: AsyncIterator
 
     func makeAsyncIterator() -> AsyncIterator { iterator }
-}
-
-// Identity notifications and request cancellation may arrive from any executor. Separate tokens
-// let equal identity changes renew tracking without cancelling a connection or a pending request.
-private final class SourceValidity: Sendable {
-    private nonisolated let validity = OSAllocatedUnfairLock(initialState: true)
-
-    nonisolated var isValid: Bool { validity.withLock { $0 } }
-
-    @discardableResult
-    nonisolated func invalidate() -> Bool {
-        validity.withLock { valid in
-            guard valid else { return false }
-            valid = false
-            return true
-        }
-    }
 }

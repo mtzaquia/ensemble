@@ -123,6 +123,34 @@ struct LoadableSourceTests {
         source.finishLoad(0)
     }
 
+    @Test("An older producer load cannot finish a newer request or its replacement")
+    func overlappingLoadsAcrossIdentities() async throws {
+        let model = LoadableModel(seeds: [0: .available(7), 1: .available(8)])
+        defer { withExtendedLifetime(model) {} }
+        let data = model.data
+        let original = try #require(model.producers.first)
+        let first = Task { await data.reload() }
+        defer { first.cancel() }
+        try await original.events.wait(.started(0))
+        let second = Task { await data.reload(.userInitiated) }
+        defer { second.cancel() }
+        try await original.events.wait(.started(1))
+        original.finishLoad(0)
+        await first.value
+        #expect(data.phase.kind == .loading)
+
+        model.id = 1
+        try await model.events.wait(.started(1))
+        let replacement = try #require(model.producers.last)
+        try await replacement.events.wait(.started(0))
+        await second.value
+        #expect(original.events.contains(.cancelled(1)))
+        #expect(data.phase.kind == .loading)
+        #expect(data.latestValue == .available(8))
+        replacement.finishLoad(0)
+        try await replacement.events.wait(.finished(0))
+    }
+
     @Test("A reasoned batch forwards the reason to loadable and hot sources", arguments: [
         ViewDataReloadReason.automatic, .userInitiated,
     ])
@@ -344,6 +372,26 @@ struct LoadableSourceTests {
         #expect(data.latestValue == .available(9))
         #expect(original.reads == 1)
         #expect(replacement.reads == 1)
+    }
+
+    @Test("A reload that selects a new producer makes one request for that identity", arguments: [
+        ViewDataLoadRequest.initial, .reload(.automatic), .reload(.userInitiated),
+    ])
+    func reloadSelectsProducer(_ expected: ViewDataLoadRequest) async {
+        let model = SnapshotModel()
+        defer { withExtendedLifetime(model) {} }
+        let data = model.data
+        let original = model.source
+        await data.reload()
+
+        let replacement = SnapshotProducer()
+        model.source = replacement
+        switch expected {
+        case .initial: await data.reload()
+        case .reload(let reason): await data.reload(reason)
+        }
+        #expect(original.requests == [.initial])
+        #expect(replacement.requests == [expected])
     }
 
     @Test("A mapped snapshot publishes availability and error in one presentation change")

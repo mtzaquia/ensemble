@@ -104,14 +104,13 @@ SwiftUI can await the producer's request directly:
 }
 ```
 
-The configured refresh closure must await the actual work. Cold reloads await the new sequence's
-completion, so ongoing streams should provide a refresh action. The first explicit cold reload
-joins a pending initial load; later reloads resubscribe. Property reads alone never restart a
-completed sequence.
+The refresh closure must await the actual work. A cold reload waits for the sequence to finish,
+so ongoing streams should provide a refresh action. For each identity, the first cold reload
+can join startup before the first update. Later reloads resubscribe.
 
 ## Reload a screen's independent chunks
 
-Keep one screen-level request method even when the data properties have different value types:
+For a screen of hot streams, one method can pass the reason to every refresh action.
 
 ```swift
 func reload(_ reason: ViewDataReloadReason) async {
@@ -125,10 +124,11 @@ func reload(_ reason: ViewDataReloadReason) async {
 ```
 
 The batch starts requests concurrently and waits for every action. Each chunk handles its own
-success, failure, and retry UI; one failure does not cancel the others. Caller cancellation
-propagates to outstanding requests. This is a convenience for concurrent `data.reload()` calls;
-each call can run before rendering. Cold sources that already fetch on activation do not need an
-additional startup reload just to load their first value.
+success, failure, and retry UI. Caller cancellation propagates to outstanding requests.
+
+Cold streams and `ViewDataProducer` already load on connection. For those sources, skip the
+startup task or use `await Ensemble.reload(profile, activity, notifications)` to share pending
+startup work. An explicit `.automatic` asks a producer for a separate refresh.
 
 A successful batch return means the actions finished, not that every source succeeded. Stream
 outcomes may be delivered separately; the model-owned connections continue receiving them

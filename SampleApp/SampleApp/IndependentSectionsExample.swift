@@ -95,7 +95,7 @@ struct IndependentSectionsExample: View {
 
             Section("Controls") {
                 Button("Reload every section") {
-                    Task { await viewModel.reload() }
+                    Task { await viewModel.reload(.userInitiated) }
                 }
                 .accessibilityIdentifier(SampleAppAccessibility.independentSectionsReload)
             }
@@ -103,8 +103,8 @@ struct IndependentSectionsExample: View {
         .phaseAnimation(.snappy)
         .accessibilityIdentifier(SampleAppAccessibility.independentSectionsScreen)
         .navigationTitle("Independent sections")
-        .task { await viewModel.reload() }
-        .refreshable { await viewModel.reload() }
+        .task { await viewModel.reload(.automatic) }
+        .refreshable { await viewModel.reload(.userInitiated) }
     }
 
     private func sectionHeader(_ title: String, source: AsyncContentSource) -> some View {
@@ -142,8 +142,8 @@ private final class IndependentSectionsViewModel {
 
     @ObservationIgnored private let useCase = IndependentSectionsUseCase()
 
-    func reload() async {
-        await Ensemble.reload(activity, account, tip)
+    func reload(_ reason: ViewDataReloadReason) async {
+        await Ensemble.reload(reason, activity, account, tip)
     }
 }
 

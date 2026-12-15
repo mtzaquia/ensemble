@@ -143,17 +143,17 @@ the connection until the model is released.
 Macro callbacks receive the weakly held model. In `@Observable` models, put
 `@ObservationIgnored` after `@ViewDataSource`.
 
-For a screen with several independent chunks, request them together:
+Use `await entries.reload()` to share pending startup work when possible. For a user gesture,
+call `await entries.reload(.userInitiated)`. The same choices apply to a whole screen.
 
 ```swift
 await Ensemble.reload(viewModel.profile, viewModel.activity, viewModel.notifications)
 ```
 
-The batch starts requests concurrently, waits for all actions, and lets each chunk present its own
-failure. Each call behaves like `await data.reload()` and propagates caller cancellation.
-Finishing a request keeps the model-owned subscription alive for later updates.
-Pass `.userInitiated` as the first argument to a batch or as the argument to an individual
-reload when it responds to a user gesture. See [Reload reasons](docs/sources-and-lifecycle.md#reload-reasons).
+The batch reloads each distinct source concurrently, waits for every action, and propagates
+caller cancellation. Each source handles its own failures. Stream updates can arrive after
+the batch returns. Pass a [reload reason](docs/sources-and-lifecycle.md#reload-reasons) as
+the first argument to send it to every source that accepts one.
 
 Add `id:` to rebuild the source when an input changes. Writing `\Self.filter` lets Swift
 infer the model type in the callbacks.

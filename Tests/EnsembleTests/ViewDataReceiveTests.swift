@@ -149,6 +149,65 @@ struct ViewDataReceiveTests {
         #expect(data.latestValue == .available(7))
     }
 
+    @Test("A completed hot source enters loading before its refresh subscription is rebuilt")
+    func completedHotRefresh() async throws {
+        var phases: [ViewData<Int>.Phase.Kind] = []
+        weak var observed: ViewData<Int>?
+        let model = SourceFixture<Int, _>(make: {
+            if let observed { phases.append(observed.phase.kind) }
+            return AsyncStream<Result<Int, AdaptedFailure>> { $0.finish() }
+        }, refresh: {})
+        defer { withExtendedLifetime(model) {} }
+        let data = model.data
+        observed = data
+        data.connect()
+        try #require(await eventually { data.binding?.isConnected == true && data.binding?.isRunning == false })
+        await data.reload()
+        #expect(phases == [.empty, .loading])
+        #expect(data.phase.kind == .empty)
+    }
+
+    @Test("A cancelled cold request rejects retained callbacks before the caller resumes")
+    func cancelledColdCallbacks() async throws {
+        let source = AdaptedSource()
+        var lastSink: ViewDataSink<Int>?
+        let model = SourceFixture<Int, _>(make: source.values) { _, update, sink in
+            lastSink = sink
+            apply(update, sink)
+        }
+        defer { withExtendedLifetime(model) {} }
+        let data = model.data
+        let request = Task { await data.reload() }
+        defer { request.cancel() }
+        try #require(await eventually { source.connections == 1 })
+        source.emit(.result(.success(7)))
+        try #require(await eventually { data.latestValue == .available(7) })
+        let sink = try #require(lastSink)
+        let retry = try #require(data.retryAction)
+
+        request.cancel()
+        sink.reset()
+        retry()
+        #expect(data.latestValue == .available(7))
+        await request.value
+        #expect(data.retryAction == nil)
+        #expect(data.binding?.isConnected == true)
+        #expect(data.binding?.isRunning == false)
+
+        let next = Task { await data.reload() }
+        defer { next.cancel() }
+        try #require(await eventually { source.connections == 2 })
+        sink.reset()
+        retry()
+        #expect(data.phase.kind == .loading)
+        #expect(data.latestValue == .available(7))
+        source.emit(.result(.success(8)))
+        source.continuations[1].finish()
+        await next.value
+        #expect(data.latestValue == .available(8))
+        #expect(source.connections == 2)
+    }
+
     @Test("Cold reload waits for completion and cancellation stops that request")
     func coldRequestLifetime() async {
         var producers: [AsyncStream<Result<Int, AdaptedFailure>>.Continuation] = []
@@ -192,6 +251,7 @@ struct ViewDataReceiveTests {
 }
 
 private enum AdaptedFailure: Error { case offline }
+
 private enum AdaptedUpdate {
     case result(Result<Int, AdaptedFailure>)
     case reset

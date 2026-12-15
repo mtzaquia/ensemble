@@ -260,6 +260,30 @@ struct EnsembleReloadTests {
         #expect(data.binding?.isConnected == true)
     }
 
+    @Test("The first cold reload shares a replacement identity's pending fetch")
+    func coldReloadAfterRebind() async throws {
+        let original = ColdBatchSource<Int>()
+        let replacement = ColdBatchSource<Int>()
+        let model = SourceFixture<Int, _>(make: original.values)
+        defer { withExtendedLifetime(model) {} }
+        let data = model.data
+        data.connect()
+        try #require(await eventually { original.producers.count == 1 })
+
+        model.factory = replacement.values
+        try #require(await eventually { replacement.producers.count == 1 })
+        // Deliver only after the main actor has entered reload and selected its subscription.
+        Task {
+            for (index, producer) in replacement.producers.enumerated() {
+                producer.yield(.success(index))
+                producer.finish()
+            }
+        }
+        await data.reload()
+        #expect(replacement.producers.count == 1)
+        #expect(data.latestValue == .available(0))
+    }
+
     @Test("Immediate hot reload connects before refresh and continues after it ends", arguments: ReloadCall.allCases)
     func hotStartupParity(_ call: ReloadCall) async {
         let source = HotBatchSource<Int>()

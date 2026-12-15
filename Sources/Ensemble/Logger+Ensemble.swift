@@ -67,7 +67,6 @@ enum EnsembleConnectionReason: String, CaseIterable {
     case render, connect, reload, identityChanged, coldReload, completedSource
 }
 
-enum EnsembleReloadTrigger: String { case reload, retry }
 enum EnsembleDisconnectionReason: String { case replaced, ownerReleased }
 
 struct EnsembleLogSource {
@@ -142,7 +141,7 @@ enum EnsembleLogEvent {
         case .bindingCompleted(let source, let generation):
             "[bind] • completed | \(source.fields) generation=\(generation)"
         case .reloadRequested(let source, let generation, let mode, let trigger):
-            "[reload] ↻ requested | \(source.fields) generation=\(generation) mode=\(mode.rawValue) trigger=\(trigger.rawValue)"
+            "[reload] ↻ requested | \(source.fields) generation=\(generation) mode=\(mode.rawValue) trigger=\(trigger == .retry ? "retry" : "reload")"
         case .bindingRequestCancelled(let source, let generation):
             "[reload] • cancelled cold request | \(source.fields) generation=\(generation)"
         case .bindingCancelled(let source, let generation, let reason):

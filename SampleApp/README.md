@@ -102,8 +102,8 @@ of the contract.
 ## Independent sections and batch reload
 
 Launch `UI_TESTING --scenario=independent-sections`. This screen declares passive update streams
-and uses one `await Ensemble.reload(activity, account, tip)` model method from startup,
-pull-to-refresh, and the **Reload every section** button.
+and calls `await Ensemble.reload(reason, activity, account, tip)`. Startup passes `.automatic`.
+Pull-to-refresh and the **Reload every section** button pass `.userInitiated`.
 
 1. Cached account rows are ready on the first paint.
 2. The initial batch requests all three sections concurrently. Activity succeeds while account and
@@ -111,9 +111,8 @@ pull-to-refresh, and the **Reload every section** button.
 3. Retry the tip alone. Its request recovers without changing account or activity.
 4. Choose **Reload every section** or pull to refresh. The next batch recovers the account too.
 
-The helper calls each `data.reload()` concurrently. Connections belong to the models and keep
-delivering updates after the actions return. Each section keeps its own state and retry behavior. Completion means all requests finished; it does not combine the sections into a single
-success or failure.
+The batch runs each `data.reload(reason)` concurrently and waits for all three actions.
+The model keeps receiving updates afterward. Each section has its own state and retry action.
 
 | Promise | Evidence | Primary proof |
 | --- | --- | --- |

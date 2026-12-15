@@ -81,6 +81,8 @@ struct LoggerTests {
             (.bindingCompleted(source: source, generation: 2), "[bind] • completed | \(fields) generation=2"),
             (.reloadRequested(source: source, generation: 2, mode: .refresh, trigger: .retry),
              "[reload] ↻ requested | \(fields) generation=2 mode=refresh trigger=retry"),
+            (.reloadRequested(source: source, generation: 2, mode: .refresh, trigger: .explicit(.userInitiated)),
+             "[reload] ↻ requested | \(fields) generation=2 mode=refresh trigger=reload"),
             (.bindingRequestCancelled(source: source, generation: 2), "[reload] • cancelled cold request | \(fields) generation=2"),
             (.bindingCancelled(source: source, generation: 2, reason: .ownerReleased),
              "[bind] • cancelled | \(fields) generation=2 reason=ownerReleased"),
