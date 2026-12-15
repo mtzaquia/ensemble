@@ -24,8 +24,7 @@
 public nonisolated enum ViewDataReloadReason: Hashable, Sendable {
     /// A refresh requested by the application, such as when a view reappears.
     ///
-    /// Passing this explicitly to ``ViewData/reload(_:)`` requests a refresh even during
-    /// producer startup. Use ``ViewData/reload()`` to share the initial request.
+    /// This is the default for ``ViewData/reload()``, including during producer startup.
     case automatic
 
     /// A refresh requested by the user, such as pull-to-refresh or retry.
@@ -34,10 +33,10 @@ public nonisolated enum ViewDataReloadReason: Hashable, Sendable {
 
 /// The request Ensemble sends to a loadable producer.
 public nonisolated enum ViewDataLoadRequest: Hashable, Sendable {
-    /// Startup work for the selected identity. An explicit reload can take its place.
+    /// Startup work for the selected identity when connection or rebinding starts the load.
     case initial
 
-    /// A refresh or failure retry. This can be the first request for an identity.
+    /// A refresh or failure retry. When it establishes a connection, it replaces `.initial`.
     case reload(ViewDataReloadReason)
 }
 
@@ -91,8 +90,9 @@ public nonisolated protocol ViewDataProducer<Value> {
 
     /// Requests work and awaits its completion. Publish outcomes through the update sequence.
     ///
-    /// Ensemble cancels the task when the connection is replaced or the model is released.
-    /// The producer owns cancellation and overlapping request policy.
+    /// A reload can arrive while `.initial` is running. The producer decides whether to
+    /// share work. Cancelling a reload cancels that call's task. Replacing the connection
+    /// or releasing the model cancels all of its outstanding requests.
     @MainActor func viewDataLoad(_ request: ViewDataLoadRequest) async
 }
 

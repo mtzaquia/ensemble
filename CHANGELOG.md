@@ -19,6 +19,10 @@ for required edits and behavior changes in calls that still compile.
 - Every stream requires `refresh: .resubscribe`, `.disabled` or `.perform { model, reason in … }`.
   Remove `allowsReload:`. Disabled streams now always subscribe without entering loading.
   They ignore reloads and provide no failure retry. Producers keep their own loading policy.
+- `reload()` now means `reload(.automatic)` for individual and batch calls. A producer
+  receives `.reload(.automatic)` even on first use or during startup. A reload that establishes
+  the connection sends only the reload request. Producers decide whether to share work.
+  Remove redundant startup reloads from views already rendering `AsyncContent`.
 - Replaced `ViewDataLoadableSource` with `ViewDataProducer`. Replace `ViewDataUpdate` with
   `ViewDataChange` and forward it with `sink.apply(_:)`.
   See [migrating a v3.1 producer](docs/source-backed-data.md#migrate-a-v31-producer).

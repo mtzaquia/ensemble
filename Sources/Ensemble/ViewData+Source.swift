@@ -99,7 +99,7 @@ extension ViewData {
         binding?.connect()
     }
 
-    /// Reloads the current source, sharing startup work when possible.
+    /// Reloads the current source with the automatic reason, equivalent to `reload(.automatic)`.
     ///
     /// This connects the source if needed. The declaration determines what the call awaits.
     ///
@@ -107,8 +107,8 @@ extension ViewData {
     ///   join its pending sequence before it delivers an update. Later reloads resubscribe.
     /// - `.perform` awaits the refresh action with `.automatic`.
     /// - `.disabled` does nothing, even before connection.
-    /// - `producer:` starts or joins the producer's `.initial` request. After startup it
-    ///   awaits `.reload(.automatic)` on the same producer.
+    /// - `producer:` awaits `.reload(.automatic)`. A reload that establishes the connection
+    ///   sends only that request. A producer with work in progress decides whether to share it.
     ///
     /// Streamed updates can arrive after a refresh or producer action returns. Cancellation
     /// propagates to the request. Cancelling a `.resubscribe` request stops its sequence.
@@ -116,17 +116,17 @@ extension ViewData {
     ///
     /// Use ``reload(_:)`` to send a specific reason or ``Ensemble/reload(_:)`` for a batch.
     public func reload() async {
-        await binding?.reload(.standard)
+        await reload(.automatic)
     }
 
     /// Reloads the current source with an explicit reason.
     ///
     /// A producer receives `.reload(reason)` even on first connection or during an initial load.
-    /// Use ``reload()`` to share that work. A `.perform` action receives the reason directly.
+    /// Cancelling the caller cancels its own request. A `.perform` action receives the reason directly.
     /// Streams with `.resubscribe` take no reason and follow the same rules as ``reload()``.
     ///
     /// - Parameter reason: Use `.userInitiated` for a gesture or `.automatic` for an app request.
     public func reload(_ reason: ViewDataReloadReason) async {
-        await binding?.reload(.explicit(reason))
+        await binding?.reload(.reload(reason))
     }
 }

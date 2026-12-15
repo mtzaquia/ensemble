@@ -70,8 +70,8 @@ For example, the same destination might produce:
 ```
 
 An equal identity renews dependency tracking without restarting its connection. In trace mode,
-`reason=identityEqual` makes that decision visible. `.resubscribe` streams and producers report
-`joined initial load` when a reload shares the initial request.
+`reason=identityEqual` makes that decision visible. Only `.resubscribe` streams report
+`joined initial load` when a reload shares the initial subscription.
 
 ## Diagnose data that stays seeded
 

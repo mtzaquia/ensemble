@@ -163,8 +163,12 @@ the connection until the model is released.
 Macro callbacks receive the weakly held model. In `@Observable` models, put
 `@ObservationIgnored` after `@ViewDataSource`.
 
-Use `await entries.reload()` to share pending startup work when possible. For a user gesture,
+`await entries.reload()` means `await entries.reload(.automatic)`. For a user gesture,
 call `await entries.reload(.userInitiated)`. The same choices apply to a whole screen.
+
+Rendering `AsyncContent` already starts a producer's initial load. Add a reload only when
+you want a refresh. If startup is running, the producer decides whether to share work.
+A `.resubscribe` stream can still share its pending initial subscription.
 
 ```swift
 await Ensemble.reload(viewModel.profile, viewModel.activity, viewModel.notifications)

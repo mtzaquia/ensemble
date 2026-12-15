@@ -119,7 +119,7 @@ struct SourceTests {
         #expect(model.asStream.latestValue == .available(42))
         #expect(model.resultsStore.requests.isEmpty)
         await model.asProducer.reload()
-        #expect(model.resultsStore.requests == [.initial])
+        #expect(model.resultsStore.requests == [.reload(.automatic)])
     }
 
     @Test("A producer rechecks a dormant cache and receives distinct load requests")
@@ -132,7 +132,7 @@ struct SourceTests {
         await data.reload()
         #expect(data.latestValue == .unavailable)
         await data.reload(.userInitiated)
-        #expect(model.store.requests == [.initial, .reload(.userInitiated)])
+        #expect(model.store.requests == [.reload(.automatic), .reload(.userInitiated)])
         await model.selected.reload(.automatic)
         #expect(model.store.requests.last == .reload(.automatic))
     }

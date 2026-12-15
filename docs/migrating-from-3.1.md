@@ -66,8 +66,18 @@ the failure builder should replace cached rows. There is no direct equivalent fo
 
 Overlapping results still apply in arrival order. Cancel obsolete work when order matters.
 `reset()` still clears presentation without cancelling a task or disconnecting a source.
-Bare `reload()` can join producer startup. An explicit `reload(.automatic)` or
-`reload(.userInitiated)` requests a refresh. See [reload behavior](sources-and-lifecycle.md#reload-sources).
+
+### Check producer reloads at startup
+
+In 3.1, `reload()` could start or join a producer’s initial request. In 4.0, `reload()` and
+`reload(.automatic)` both send `.reload(.automatic)`. This also applies to `Ensemble.reload(...)`.
+If the reload establishes the connection, it supplies the only request. If `.initial` has
+already started, the producer receives both requests and decides whether to share work.
+
+Remove `.task { await data.reload() }` when you only want `AsyncContent` to start the producer.
+For model-only startup, call `data.connect()`. If your producer uses different cache policies
+for startup and refresh, check the first request in each flow.
+See [reload behavior](sources-and-lifecycle.md#reload-sources).
 
 ## Update source declarations
 

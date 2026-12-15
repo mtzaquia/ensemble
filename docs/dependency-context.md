@@ -15,7 +15,7 @@ Main-actor isolation serializes access; it does not select task-local dependency
 | `refresh: .perform` action | The task invoking reload. Retry creates a task from the retry invocation. |
 | `producer:` | The first reader's context, then the connection context when identity changes |
 | Producer `availability` | When selecting a producer. For `ViewDataProducer`, Ensemble rechecks the original cache in the connection context after creating the first iterator. |
-| Producer `viewDataLoad(_:)` | A task created from startup, rebind, reload, or retry. Joining an in-flight request uses that request's existing task. |
+| Producer `viewDataLoad(_:)` | A separate task for each startup, rebind, reload or retry request. Producers decide whether to share underlying work. |
 
 Tasks inherit the task-local values present when they are created. Storing a closure does not pin
 ambient task locals to the time it was declared or to the owner's initialization. Consequently,

@@ -62,7 +62,7 @@ requires a `refresh:` policy. A `producer:` declaration delegates loading to the
 | `refresh: .resubscribe` | Subscribe and enter loading. | Sequence completion. The first reload can join startup before the first update. Later reloads replace the sequence. |
 | `refresh: .disabled` | Subscribe passively. | Nothing. Reload never starts a connection and retry is unavailable. |
 | `refresh: .perform { … }` | Subscribe passively. | The refresh action, called with `.automatic`. |
-| `producer:` | Subscribe and request `.initial`. | The initial request if pending, otherwise a new `.reload(.automatic)` on the same producer. |
+| `producer:` | Subscribe and request `.initial`. | The producer’s `.reload(.automatic)` request, even during startup. |
 
 A refresh or producer action may return before the stream delivers its outcome. Observe
 `phase` and `latestValue` for presentation. Reloading keeps the last success available.
@@ -85,12 +85,14 @@ Ensemble still awaits the action and can present its error. A later refresh resu
 
 ### Reload reasons
 
-Use `reload(.userInitiated)` for a gesture. Retry sends the same reason. Use
-`reload(.automatic)` when the app wants to request a refresh even during producer startup.
+`reload()` and `reload(.automatic)` are equivalent for individual and batch calls.
+Use `reload(.userInitiated)` for a gesture. Retry sends the same reason.
 
-For `producer:`, passing either reason explicitly sends `.reload(reason)`. On first connection
-it replaces the initial request. If `.initial` is already running, the producer decides how
-to handle overlap. Use `reload()` to join that initial request.
+For `producer:`, a reload that creates the connection sends only `.reload(reason)`.
+This also applies if `connect()` scheduled startup but the connection has yet to start.
+If `.initial` is already running, Ensemble forwards the reload independently. The producer
+decides whether to share work. Cancelling a reload cancels its own request and leaves
+other requests running.
 
 A `.perform` closure receives the reason directly. Use `{ model, _ in … }` when both
 reasons use the same policy. `.resubscribe` streams have no reason parameter and follow the

@@ -41,8 +41,8 @@ struct LoadableSourceTests {
         #expect(data.phase.kind == .success)
     }
 
-    @Test("Connect and concurrent reloads await the same initial load")
-    func joinsInitialLoad() async throws {
+    @Test("Cancelling a reload leaves producer startup and another reload running")
+    func independentProducerRequests() async throws {
         let model = LoadableModel(seeds: [0: .available(7)])
         defer { withExtendedLifetime(model) {} }
         let data = model.data
@@ -51,46 +51,55 @@ struct LoadableSourceTests {
         data.connect()
         try await source.events.wait(.started(0))
 
-        // Even after an update, explicit reloads join work that is still in flight.
-        try await observeChange(in: data) { source.send(.outcome(.success(8))) }
-        let callers = LoadEvents()
-        let first = Task {
-            callers.record(.started(0))
-            await data.reload()
-            callers.record(.finished(0))
-        }
-        let second = Task {
-            callers.record(.started(1))
-            await data.reload()
-            callers.record(.finished(1))
-        }
-        defer { first.cancel(); second.cancel() }
-        try await callers.wait(.started(0))
-        try await callers.wait(.started(1))
-        #expect(!callers.contains(.finished(0)))
-        #expect(!callers.contains(.finished(1)))
-        #expect(source.requests == [.initial])
-        #expect(source.subscriptionAtRequest == [1])
-        source.finishLoad(0)
-        try await callers.wait(.finished(0))
-        try await callers.wait(.finished(1))
-        #expect(model.producers.count == 1)
+        let first = Task { await data.reload() }
+        defer { first.cancel() }
+        try await source.events.wait(.started(1))
+        let batch = Task { await Ensemble.reload(data, data) }
+        defer { batch.cancel() }
+        try await source.events.wait(.started(2))
+        #expect(source.requests == [.initial, .reload(.automatic), .reload(.automatic)])
+        #expect(source.subscriptionAtRequest == [1, 1, 1])
         #expect(source.availabilityReads == 2)
+
+        first.cancel()
+        try await source.events.wait(.cancelled(1))
+        await first.value
+        #expect(!source.events.contains(.finished(0)))
+        #expect(!source.events.contains(.finished(2)))
+        #expect(data.phase.kind == .loading)
+
+        source.finishLoad(2)
+        await batch.value
+        #expect(!source.events.contains(.finished(0)))
+        try await observeChange(in: data) { source.send(.outcome(.success(8))) }
+        source.finishLoad(0)
+        try await source.events.wait(.finished(0))
+        #expect(!source.events.contains(.cancelled(0)))
         #expect(data.latestValue == .available(8))
     }
 
-    @Test("Reload before connection awaits initial, then reload awaits work on the same producer")
+    @Test("A reload before scheduled activation supplies the only startup request")
+    func reloadBeforeActivation() async {
+        let model = SnapshotModel()
+        defer { withExtendedLifetime(model) {} }
+        let data = model.data
+        data.connect()
+        await data.reload()
+        #expect(model.source.requests == [.reload(.automatic)])
+    }
+
+    @Test("Reload establishes the connection and awaits work on the same producer")
     func reloadAwaitsWork() async throws {
         let model = LoadableModel()
         defer { withExtendedLifetime(model) {} }
         let data = model.data
         let source = try #require(model.producers.first)
         try await load(data, source: source, at: 0)
-        #expect(source.requests == [.initial])
+        #expect(source.requests == [.reload(.automatic)])
         #expect(data.phase.kind == .empty)
 
         try await load(data, source: source, at: 1)
-        #expect(source.requests == [.initial, .reload(.automatic)])
+        #expect(source.requests == [.reload(.automatic), .reload(.automatic)])
         #expect(source.subscriptionAtRequest == [1, 1])
         #expect(model.producers.count == 1)
         try await observeChange(in: data) { source.send(.outcome(.success(42))) }
@@ -151,10 +160,10 @@ struct LoadableSourceTests {
         try await replacement.events.wait(.finished(0))
     }
 
-    @Test("A reasoned batch forwards the reason to loadable and hot sources", arguments: [
-        ViewDataReloadReason.automatic, .userInitiated,
+    @Test("A batch forwards the same reason to producers and refresh actions", arguments: [
+        nil, ViewDataReloadReason.automatic, .userInitiated,
     ])
-    func batchReloadReasons(reason: ViewDataReloadReason) async throws {
+    func batchReloadReasons(reason: ViewDataReloadReason?) async throws {
         let model = LoadableModel()
         defer { withExtendedLifetime(model) {} }
         let data = model.data
@@ -162,12 +171,17 @@ struct LoadableSourceTests {
         let source = try #require(model.producers.first)
         let callers = LoadEvents()
         let reload = Task {
-            await Ensemble.reload(reason, data, hot, data)
+            if let reason {
+                await Ensemble.reload(reason, data, hot, data)
+            } else {
+                await Ensemble.reload(data, hot, data)
+            }
             callers.record(.finished(0))
         }
         defer { reload.cancel() }
         try await source.events.wait(.started(0))
         try await model.hotEvents.wait(.finished(0))
+        let reason = reason ?? .automatic
         #expect(source.requests == [.reload(reason)])
         #expect(source.subscriptionAtRequest == [1])
         #expect(model.hotReasons == [reason])
@@ -222,7 +236,7 @@ struct LoadableSourceTests {
         let retry = try #require(data.retryAction)
         retry()
         try await source.events.wait(.started(1))
-        #expect(source.requests == [.initial, .reload(.userInitiated)])
+        #expect(source.requests == [.reload(.automatic), .reload(.userInitiated)])
         #expect(source.subscriptionAtRequest == [1, 2])
         #expect(model.producers.count == 1)
         #expect(source.availabilityReads == 2)
@@ -363,9 +377,9 @@ struct LoadableSourceTests {
     }
 
     @Test("A reload that selects a new producer makes one request for that identity", arguments: [
-        ViewDataLoadRequest.initial, .reload(.automatic), .reload(.userInitiated),
+        nil, ViewDataReloadReason.automatic, .userInitiated,
     ])
-    func reloadSelectsProducer(_ expected: ViewDataLoadRequest) async {
+    func reloadSelectsProducer(_ reason: ViewDataReloadReason?) async {
         let model = SnapshotModel()
         defer { withExtendedLifetime(model) {} }
         let data = model.data
@@ -374,12 +388,13 @@ struct LoadableSourceTests {
 
         let replacement = SnapshotProducer()
         model.source = replacement
-        switch expected {
-        case .initial: await data.reload()
-        case .reload(let reason): await data.reload(reason)
+        if let reason {
+            await data.reload(reason)
+        } else {
+            await data.reload()
         }
-        #expect(original.requests == [.initial])
-        #expect(replacement.requests == [expected])
+        #expect(original.requests == [.reload(.automatic)])
+        #expect(replacement.requests == [.reload(reason ?? .automatic)])
     }
 
     @Test("A mapped snapshot publishes availability and error in one presentation change")

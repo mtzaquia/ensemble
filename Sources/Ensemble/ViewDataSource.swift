@@ -143,8 +143,8 @@ public macro ViewDataSource<Owner: AnyObject, Value, Source: AsyncSequence>(
 /// ```
 ///
 /// The first read seeds the data from the producer. Connecting subscribes, checks the
-/// cache again, and normally requests the initial load. A first reload with an explicit
-/// reason requests `reload(reason)` instead. Reload and retry reuse the producer,
+/// cache again, and requests `.initial`. When a reload establishes the connection,
+/// it requests only `.reload(reason)`. Reload and retry reuse the producer,
 /// resubscribing if its stream has ended.
 ///
 /// A change of identity selects a new producer and replaces the previous presentation

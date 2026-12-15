@@ -22,17 +22,14 @@
 
 import Observation
 
-// A standard reload can share producer startup. An explicit reason must reach the producer,
-// even when that reason is automatic. Retry always represents a user action.
+// Retry carries the same reason as a user gesture but has its own diagnostic trigger.
 enum EnsembleReloadTrigger: Equatable, Sendable {
-    case standard
-    case explicit(ViewDataReloadReason)
+    case reload(ViewDataReloadReason)
     case retry
 
     var reason: ViewDataReloadReason {
         switch self {
-        case .standard: .automatic
-        case .explicit(let reason): reason
+        case .reload(let reason): reason
         case .retry: .userInitiated
         }
     }
@@ -194,29 +191,30 @@ final class ViewDataBinding<Value> {
         }
     }
 
-    private func activate(reason: EnsembleConnectionReason, startsInitialLoad: Bool = true) {
+    private func activate(reason: EnsembleConnectionReason) {
         updateIdentityIfNeeded()
         // Resolving the identity may have cancelled a queued retry. Leave the replacement
         // to the observation callback in that case.
         guard isActive, !Task.isCancelled, !isConnected || connection?.needsRebind == true else { return }
         activationTask?.cancel()
         activationTask = nil
-        let reason: EnsembleConnectionReason = isConnected ? .identityChanged : reason
+        let connectionReason: EnsembleConnectionReason = isConnected ? .identityChanged : reason
         switch reloadBehavior {
         case .resubscribe:
-            reconnect(startsLoading: true, reason: reason)
-            connection?.canJoinInitialLoad = isRunning
+            reconnect(startsLoading: true, reason: connectionReason)
+            connection?.canJoinInitialSubscription = isRunning
         case .perform, .disabled:
-            reconnect(startsLoading: false, reason: reason)
+            reconnect(startsLoading: false, reason: connectionReason)
         case .loadable:
-            reconnect(startsLoading: false, reason: reason)
-            if startsInitialLoad { startLoad(.initial) }
+            reconnect(startsLoading: false, reason: connectionReason)
+            // A reload that establishes the subscription supplies its own request.
+            if reason != .reload { startLoad(.initial) }
         }
     }
 
     func reload(_ trigger: EnsembleReloadTrigger) async {
         guard canReload, !Task.isCancelled else { return }
-        activate(reason: .reload, startsInitialLoad: trigger == .standard)
+        activate(reason: .reload)
         guard let connection, !connection.needsRebind, !Task.isCancelled else { return }
         ensembleLog.ensembleDebug(.reloadRequested(
             source: logSource, generation: connection.generation, mode: reloadBehavior.logMode, trigger: trigger
@@ -229,13 +227,13 @@ final class ViewDataBinding<Value> {
             guard let refresh = prepare(trigger.reason) else { return }
             await reloadHot(connection, refresh: refresh)
         case .loadable:
-            await reloadLoadable(connection, trigger: trigger)
+            await reloadLoadable(connection, reason: trigger.reason)
         }
     }
 
     private func reloadCold(_ current: Connection) async {
-        if current.isValid, current.canJoinInitialLoad {
-            current.canJoinInitialLoad = false
+        if current.isValid, current.canJoinInitialSubscription {
+            current.canJoinInitialSubscription = false
             ensembleLog.ensembleDebug(.reloadJoinedInitial(source: logSource, generation: current.generation))
         } else {
             reconnect(startsLoading: true, reason: .coldReload)
@@ -268,18 +266,11 @@ final class ViewDataBinding<Value> {
         if accepts(connection) { connection.finishLoading(token, error: failure) }
     }
 
-    private func reloadLoadable(_ connection: Connection, trigger: EnsembleReloadTrigger) async {
-        let request: Task<Void, Never>?
-        if trigger == .standard, let initialLoad = connection.initialLoad, !initialLoad.isCancelled {
-            ensembleLog.ensembleDebug(.reloadJoinedInitial(source: logSource, generation: connection.generation))
-            request = initialLoad
-        } else {
-            if connection.needsSubscription {
-                reconnect(startsLoading: false, reason: .completedSource)
-            }
-            request = startLoad(.reload(trigger.reason))
+    private func reloadLoadable(_ connection: Connection, reason: ViewDataReloadReason) async {
+        if connection.needsSubscription {
+            reconnect(startsLoading: false, reason: .completedSource)
         }
-        guard let request else { return }
+        guard let request = startLoad(.reload(reason)) else { return }
         await withTaskCancellationHandler {
             await request.value
         } onCancel: {
@@ -299,12 +290,12 @@ final class ViewDataBinding<Value> {
         guard let token = connection.beginLoading(seed: seed) else { return nil }
         let loadTask = Task { [weak self] in
             defer {
-                if self?.accepts(connection) == true { connection.finishLoad(request, token: token) }
+                if self?.accepts(connection) == true { connection.finishLoad(token: token) }
             }
             guard !Task.isCancelled, self?.accepts(connection) == true else { return }
             await load(request)
         }
-        connection.track(loadTask, token: token, request: request)
+        connection.track(loadTask, token: token)
         return loadTask
     }
 
@@ -410,7 +401,7 @@ final class ViewDataBinding<Value> {
         guard accepts(connection) else { return }
         let sink = ViewDataSink<Value> { [weak self] change in
             guard let self, self.accepts(connection), let destination = self.destination else { return }
-            connection.canJoinInitialLoad = false
+            connection.canJoinInitialSubscription = false
             switch change {
             case .result(.success(let value)), .snapshot(.available(let value), nil):
                 ensembleLog.ensembleDebug(.bindingReceivedValue(source: self.logSource, generation: connection.generation))

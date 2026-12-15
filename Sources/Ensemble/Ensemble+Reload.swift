@@ -23,7 +23,7 @@
 extension Ensemble {
     /// Reloads each distinct source concurrently and waits for every request.
     ///
-    /// Each source follows ``ViewData/reload()``, including sharing startup work.
+    /// Equivalent to passing `.automatic`. Each source follows ``ViewData/reload()``.
     /// Failures stay local to each source. Caller cancellation propagates to outstanding
     /// requests. Streamed updates may arrive after the batch returns.
     ///
@@ -34,7 +34,7 @@ extension Ensemble {
     /// - Parameter sources: Independent sources, which may hold different value types.
     @MainActor
     public static func reload<each Value>(_ sources: repeat ViewData<each Value>) async {
-        await reload(trigger: .standard, repeat each sources)
+        await reload(.automatic, repeat each sources)
     }
 
     /// Reloads each distinct source concurrently with the same explicit reason.
@@ -49,21 +49,13 @@ extension Ensemble {
         _ reason: ViewDataReloadReason,
         _ sources: repeat ViewData<each Value>
     ) async {
-        await reload(trigger: .explicit(reason), repeat each sources)
-    }
-
-    @MainActor
-    private static func reload<each Value>(
-        trigger: EnsembleReloadTrigger,
-        _ sources: repeat ViewData<each Value>
-    ) async {
         guard !Task.isCancelled else { return }
         await withTaskGroup(of: Void.self) { group in
             var identities: Set<ObjectIdentifier> = []
             for source in repeat each sources {
                 guard let binding = source.binding, binding.canReload else { continue }
                 guard identities.insert(ObjectIdentifier(source)).inserted else { continue }
-                group.addTask { await binding.reload(trigger) }
+                group.addTask { await binding.reload(.reload(reason)) }
             }
         }
     }

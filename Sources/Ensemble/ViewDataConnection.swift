@@ -33,10 +33,9 @@ final class ViewDataConnection<Value> {
     private(set) var needsRebind = false
 
     var subscription: Task<Void, Never>?
-    var canJoinInitialLoad = false
+    var canJoinInitialSubscription = false
     private(set) var loadingToken: UInt?
     private var loads: [UInt: Task<Void, Never>] = [:]
-    private(set) var initialLoad: Task<Void, Never>?
 
     init(generation: UInt, destination: ViewData<Value>) {
         self.generation = generation
@@ -62,20 +61,18 @@ final class ViewDataConnection<Value> {
         destination?.finishLoading(token, error: error)
     }
 
-    func track(_ load: Task<Void, Never>, token: UInt, request: ViewDataLoadRequest) {
+    func track(_ load: Task<Void, Never>, token: UInt) {
         loads[token] = load
-        if request == .initial { initialLoad = load }
     }
 
-    func finishLoad(_ request: ViewDataLoadRequest, token: UInt) {
+    func finishLoad(token: UInt) {
         loads[token] = nil
-        if request == .initial { initialLoad = nil }
         finishLoading(token)
     }
 
     func finishSubscription(settleLoading: Bool) {
         subscription = nil
-        canJoinInitialLoad = false
+        canJoinInitialSubscription = false
         if settleLoading, let loadingToken { finishLoading(loadingToken) }
     }
 
@@ -99,7 +96,6 @@ final class ViewDataConnection<Value> {
         subscription?.cancel()
         for load in loads.values { load.cancel() }
         loads.removeAll()
-        initialLoad = nil
         destination?.removeRetryAction()
         finishSubscription(settleLoading: true)
     }

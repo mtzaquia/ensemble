@@ -127,9 +127,10 @@ instead of hanging.
 - Change or clear the cache before connection, without replaying an update. For a
   `ViewDataProducer`, verify the loading phase shows the current cache. Later reloads
   should preserve streamed values without rereading the cache.
-- Connect and wait for `.initial` to start. While it is held, invoke `reload()` and verify it
-  awaits that same request. Release the gate, then check that the next reload requests `.reload`
-  on the existing producer.
+- Reload before connecting and verify the producer receives only `.reload(.automatic)`.
+- In a fresh model, connect and hold `.initial` open. Check that `reload()` and
+  `reload(.automatic)` each send `.reload(.automatic)` on the same subscription.
+  Cancel one caller and verify that startup and the other request can finish independently.
 - Switch identities while a request is gated. Assert the new producer's seed, including
   `.unavailable`, then verify both the old subscription and its loads are cancelled. Release
   the owner while retaining `ViewData` to exercise teardown separately.

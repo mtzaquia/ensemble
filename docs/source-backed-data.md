@@ -135,13 +135,17 @@ producer with a typed `Result` stream.
 | Moment | Behavior |
 | --- | --- |
 | First property read | Create the producer and display its cached availability. The producer stays dormant. |
-| Connection | `AsyncContent`, `connect()`, or a first `reload()` subscribes, checks the current cache, and requests `.initial`. |
-| Bare reload | Join an in-flight initial request, or await `.reload(.automatic)` on the current producer. |
-| Reload with a reason | Subscribe if needed and request `.reload(reason)`, including when this is the first request or an initial request is already in flight. |
+| Connection from `AsyncContent` or `connect()` | Subscribe, check the current cache, and request `.initial`. |
+| `reload()` or `reload(.automatic)` | Subscribe if needed and request `.reload(.automatic)`, even during startup. |
+| `reload(.userInitiated)` | Subscribe if needed and request `.reload(.userInitiated)`. |
 | Failure retry | Request `.reload(.userInitiated)` on the current producer, including when the initial request is still in flight. |
 | Completed subscription | A new reload or retry creates another iterator on the same producer before loading. |
-| Identity change | Cancel old work, select the new producer, seed, and subscribe. Start `.initial` unless a reload with a reason triggered the switch. A dormant source resolves its identity at connection. |
+| Identity change | Cancel old work, select the new producer, seed, and subscribe. Start `.initial` unless a reload triggered the switch. A dormant source resolves its identity at connection. |
 | Owner release | Cancel the subscription and all in-flight loads. Late outcomes and old sinks are ignored. |
+
+If a reload establishes the connection, the producer receives just `.reload(reason)`.
+Once `.initial` starts, each reload gets its own call to `viewDataLoad(_:)`. The producer
+can share underlying work when appropriate. Cancelling a reload cancels only its own call.
 
 Keep `availability` cheap and current. A cache can change while the model is dormant, even if
 the stream only sends future changes. After creating the first iterator, Ensemble reads the

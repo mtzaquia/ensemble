@@ -70,6 +70,10 @@ Its stream emits `Result<[SampleEntry], SampleFailure>` directly.
 4. Choose **Switch account**. The work producer begins with an unavailable seed and loads its own
    entries. Switch back to repeat the personal account flow.
 
+The sample relies on `AsyncContent` to start `.initial`. An extra `.task { await data.reload() }`
+would request `.reload(.automatic)`, which can overlap startup. The button and retry both
+request `.reload(.userInitiated)`.
+
 The UI test exercises the cached first read, automatic startup, retry, and account switch.
 Package tests also cover request completion, cancellation, reset, and rebinding with either seed.
 

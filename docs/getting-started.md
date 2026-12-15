@@ -132,9 +132,9 @@ func reload(_ reason: ViewDataReloadReason) async {
 The batch starts requests concurrently and waits for every action. Each chunk handles its own
 success, failure, and retry UI. Caller cancellation propagates to outstanding requests.
 
-`.resubscribe` streams and `ViewDataProducer` already load on connection. For those sources, skip the
-startup task or use `await Ensemble.reload(profile, activity, notifications)` to share pending
-startup work. An explicit `.automatic` asks a producer for a separate refresh.
+`.resubscribe` streams and producers already load on connection. Skip the startup task for
+those sources unless you want a refresh. Omitting the reason means `.automatic`, including
+in a batch. Producers receive the refresh even during startup and decide whether to share work.
 
 A successful batch return means the actions finished, not that every source succeeded. Stream
 outcomes may be delivered separately; the model-owned connections continue receiving them
