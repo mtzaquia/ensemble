@@ -97,6 +97,8 @@ for standalone views, transition timing and caller transactions.
 Launch `UI_TESTING --scenario=independent-sections`. This screen declares passive update streams
 and calls `await Ensemble.reload(reason, activity, account, tip)`. Startup passes `.automatic`.
 Pull-to-refresh and the **Reload every section** button pass `.userInitiated`.
+Activity streams plain arrays. Account and Tip stream Swift `Result` values so they can
+report failures and recover. All three declarations use `make:` without an adapter.
 
 1. Cached account rows are ready on the first paint.
 2. The initial batch requests all three sections concurrently. Activity succeeds while account and

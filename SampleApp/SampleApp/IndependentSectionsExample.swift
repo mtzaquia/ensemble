@@ -143,21 +143,21 @@ private final class IndependentSectionsViewModel {
 
 private final class IndependentSectionsUseCase {
     private let activity = SectionUpdates<[SampleEntry]>()
-    private let account = SectionUpdates<[SampleEntry]>()
-    private let tip = SectionUpdates<String>()
+    private let account = SectionUpdates<Result<[SampleEntry], SampleFailure>>()
+    private let tip = SectionUpdates<Result<String, SampleFailure>>()
     private var accountAttempt = 0
     private var tipAttempt = 0
 
     // Subscriptions only observe; the screen requests work through Ensemble.reload.
-    func activityValues() -> AsyncStream<Result<[SampleEntry], SampleFailure>> { activity.values() }
+    func activityValues() -> AsyncStream<[SampleEntry]> { activity.values() }
     func accountValues() -> AsyncStream<Result<[SampleEntry], SampleFailure>> { account.values() }
     func tipValues() -> AsyncStream<Result<String, SampleFailure>> { tip.values() }
 
     func reloadActivity() async {
-        await activity.publishAfterDelay(.success([
+        await activity.publishAfterDelay([
             SampleEntry(id: 300, title: "Recent activity", detail: "This section loaded independently"),
             SampleEntry(id: 301, title: "Another event", detail: "Other sections can still be loading or failed"),
-        ]), delay: .milliseconds(900))
+        ], delay: .milliseconds(900))
     }
 
     func reloadAccount() async {
@@ -180,12 +180,12 @@ private final class IndependentSectionsUseCase {
 }
 
 // A tiny passive broadcast source. Requests publish independently of subscription.
-private final class SectionUpdates<Value: Sendable> {
-    private var continuations: [UUID: AsyncStream<Result<Value, SampleFailure>>.Continuation] = [:]
+private final class SectionUpdates<Element: Sendable> {
+    private var continuations: [UUID: AsyncStream<Element>.Continuation] = [:]
 
-    func values() -> AsyncStream<Result<Value, SampleFailure>> {
+    func values() -> AsyncStream<Element> {
         let id = UUID()
-        let (stream, continuation) = AsyncStream<Result<Value, SampleFailure>>.makeStream()
+        let (stream, continuation) = AsyncStream<Element>.makeStream()
         continuations[id] = continuation
         continuation.onTermination = { [weak self] _ in
             Task { @MainActor [weak self] in self?.continuations[id] = nil }
@@ -193,9 +193,9 @@ private final class SectionUpdates<Value: Sendable> {
         return stream
     }
 
-    func publishAfterDelay(_ result: Result<Value, SampleFailure>, delay: Duration) async {
+    func publishAfterDelay(_ element: Element, delay: Duration) async {
         do { try await Task.sleep(for: delay) } catch { return }
         guard !Task.isCancelled else { return }
-        for continuation in continuations.values { continuation.yield(result) }
+        for continuation in continuations.values { continuation.yield(element) }
     }
 }
