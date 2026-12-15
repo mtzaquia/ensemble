@@ -33,7 +33,8 @@ public enum Ensemble {
         /// Logs loads, bindings, reloads, cancellations, and failures.
         case normal
 
-        /// Includes dormant sources, scheduled connections, unchanged identities, values, and completion.
+        /// Includes dormant sources, scheduled connections, unchanged identities, update events,
+        /// and completion. Successful payloads and connection identity values stay private.
         case trace
     }
 

@@ -1,0 +1,36 @@
+# Ensemble
+
+> SwiftUI presentation state for one-shot requests and model-owned streams. Import Ensemble. Swift tools 6.3, iOS 17+ and macOS 14+. Use ViewData and its source declarations on the main actor.
+
+## Match the app’s version
+
+- Check the app’s `Package.resolved` or local checkout first. The [quick start](README.md#five-minute-start) works in both v3.1.0 and this checkout.
+- For [v3.1.0](https://github.com/mtzaquia/ensemble/tree/v3.1.0#readme), use the guides at that tag. It has `ViewDataLoadableSource`, `loading:` policies and `.phaseAnimation(_:)`.
+- The following advice covers [this development branch](CHANGELOG.md#unreleased). It adds direct value streams, `ViewDataProducer`, `ViewDataChange`, sink `set`, `fail`, `apply` and `replace`, `placeholder:`, `retaining:`, `.phaseTransition(_:)` and `.asyncContentAnimations(phase:content:)`. A call with only content and failure builders now retains usable content on failure. [Preserve older behavior](docs/presentation-policies.md#migrate-existing-calls) with `retaining: .unlessFailure`.
+
+## Choose the smallest integration
+
+- [One async operation](docs/sources-and-lifecycle.md#load-one-value) — keep `let data = ViewData<Profile>()` on the model. Call `await data.load { try await fetch() }`. Repeat the operation for retry. Cancel obsolete tasks because results apply in arrival order. `reset()` clears presentation and leaves work running.
+- [Stream of values, Swift Result or ViewDataChange](docs/source-backed-data.md#declare-the-source-once) — put `@ViewDataSource(make: { (model: Self) in model.repository.values() })` on `var entries: ViewData<[Entry]>` without an initializer. Return a fresh subscription on each call. All three forms map automatically. In v3.1.0 only Swift results map automatically.
+- [Custom events or transformations](docs/source-backed-data.md#adapt-source-specific-updates) — add `receive:` to `make:` to override the mapping. Use `sink.set(value)`, `sink.fail(error)` or `sink.reset()`. Forward a result with `sink.receive(result)` and a change with `sink.apply(change)`. Publish a snapshot and error together using one `sink.replace(value:error:)` call.
+- [Cache, updates and loading in one producer](docs/source-backed-data.md#loadable-sources) — return a `ViewDataProducer` from `updates:`. Supply `availability`, `viewDataUpdates()` and `viewDataLoad(_:)`. Values, results and changes map automatically. Adapt other elements in `viewDataReceive(_:into:)`. [Continuum](docs/source-backed-data.md#adapt-continuum) is an optional app-level example.
+
+## Own the connection
+
+- Use a `@MainActor` class. In an `@Observable` model place `@ObservationIgnored` after `@ViewDataSource`. Use the supplied owner parameter in inline closures. Type one parameter as `Self` or pass a key path such as `id: \Self.filter`.
+- [First read](docs/source-backed-data.md#seed-the-first-render) creates stable data and evaluates the seed. Rendering `AsyncContent` requests connection. For a badge, gate or model-only consumer, [call `data.connect()`](docs/source-backed-data.md#connect-without-rendering) from startup. Removing a view leaves its model’s connection alive. Releasing the model cancels it.
+- Only [the identity key path](docs/source-backed-data.md#rebind-through-connection-identity) drives automatic rebinding. An unequal ID preserves the last success for `make:` and selects a new seed for `updates:`. Reset before switching accounts if retaining previous content would be wrong.
+- [Reload](docs/sources-and-lifecycle.md#reload-sources) with `await data.reload()` to share pending startup when possible. A finite `make:` waits for completion. Give ongoing streams a `refresh:` action to await. A hot connection only subscribes. Use `allowsReload: false` on `make:` to disable reload and retry.
+- Use `reload(.userInitiated)` for a gesture and `Ensemble.reload(.userInitiated, profile, entries)` for concurrent requests. Both explicit reasons, including `.automatic`, request a producer refresh even during startup. Streamed outcomes can arrive after the action returns.
+
+## Render and animate
+
+- [Presentation](docs/presentation-policies.md) — read `phase` for lifecycle and `latestValue` for availability. Empty collections and optional `nil` can be successes. Use `unwrapping:` to hide a successful nil. Redact only `source == .placeholder`. Both retention choices keep usable values while refreshing.
+- [Lists](docs/presentation-policies.md#animate-independent-regions-in-a-list) — apply `.asyncContentAnimations(phase: .default, content: .default)` to the enclosing list. Phase controls presentation changes. Content controls changes such as reordering visible rows. Omit either to preserve the caller’s transaction.
+- [Other layouts](docs/presentation-policies.md#choose-a-transition-outside-a-list) — use `.phaseTransition(.opacity)` for the effect. A transition’s own animation controls its timing. The nearest animation configuration replaces both inherited choices.
+
+## Verify behavior
+
+- [Test public calls](docs/testing.md) with `import Ensemble`. [Dependency context](docs/dependency-context.md) explains callback timing. [Diagnostics](docs/diagnostics.md) explains `Ensemble.debug = .trace`.
+- [Source declarations](Sources/Ensemble/ViewDataSource.swift) · [Producer contract](Sources/Ensemble/ViewDataProducer.swift) · [Producer tests](Tests/EnsembleTests/LoadableSourceTests.swift) · [Identity tests](Tests/EnsembleTests/ConnectionIdentityTests.swift)
+- [Presentation tests](Tests/EnsembleTests/AsyncContentTests.swift) · [Animation tests](Tests/EnsembleTests/AsyncContentAnimationTests.swift) · [Runnable scenarios](SampleApp/README.md)

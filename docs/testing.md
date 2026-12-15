@@ -6,12 +6,24 @@ for model, adapter, identity, reload, or ownership tests.
 
 ## Keep presentation tests passive
 
-Read `latestValue` or `phase` to assert a seed. Use `set`, `fail`, `reset`, or an awaited `load`
-to exercise presentation without starting the declared producer. Do not call `connect()` merely
-because the data came from a macro.
+Read `latestValue` or `phase` to assert a seed. A one-shot load can exercise success and
+failure without connecting the declared producer. For example, in a main-actor Swift Testing test
+with `import Ensemble` and `import Testing`, check that a failed refresh keeps the last success.
 
-`initial` still runs synchronously once on the first property read. Set up its cache snapshot and
-dependency overrides before that read, including reads inside assertions or derived properties.
+```swift
+enum FetchError: Error { case offline }
+let data = ViewData<Int>()
+await data.load { 42 }
+await data.load { throw FetchError.offline }
+#expect(data.phase.kind == .failure)
+#expect(data.latestValue == .available(42))
+data.reset()
+#expect(data.phase.kind == .empty)
+```
+
+For a `make:` source, `initial:` runs synchronously once on the first property read. Set up
+its cache snapshot and dependency overrides before that read, including reads inside assertions
+or derived properties.
 The seed is not reevaluated after reset or connection. If it creates dependencies dynamically,
 follow the [dependency-context guide](dependency-context.md).
 

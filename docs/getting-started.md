@@ -6,8 +6,11 @@ no observation task or modifier is needed.
 
 ## Declare presentation data
 
-A source is an `AsyncSequence` of `Result` values. A failure element can be followed by a success;
-an error thrown by iteration ends that subscription and enters failure.
+This example uses an `AsyncSequence` of `Result` values. A failure element can be followed by a
+success. An error thrown by iteration ends that subscription and enters failure.
+The same declaration works with streams of plain values or `ViewDataChange` on this branch.
+For a single request, [load one value](#load-one-value). For custom events or an existing
+producer, [choose a source declaration](source-backed-data.md#declare-the-source-once).
 
 ```swift
 import Ensemble
@@ -92,11 +95,11 @@ loading explicitly and chooses the data layer's caching policy. Explicit reload 
 invoke the configured refresh action. Reload works immediately after first access, before a view
 renders, and keeps the model-owned subscription alive afterward.
 
-For automatic rebinding, add `id: \.selectedFilter` to the macro, where the projected value is
+For automatic rebinding, add `id: \Self.selectedFilter` to the macro, where the projected value is
 `Equatable` and reads observable selection inputs. Only a changed identity rebuilds the connection;
 `make` runs untracked. Omit `id` for a fixed connection, or use a computed identity for multiple
-inputs. Rebinding preserves successful content. Rebinding a hot source only
-subscribes; use `await reload()` for an explicit request. Reset before changing domain identity
+inputs. A `make:` declaration keeps successful content when rebinding. A hot source only
+subscribes on rebind. Use `await entries.reload()` for an explicit request. Reset before changing domain identity
 when the previous value should be cleared.
 
 SwiftUI can await the producer's request directly:
@@ -140,11 +143,22 @@ data is ignored. See [Sources and lifecycle](sources-and-lifecycle.md) for overl
 
 ## Load one value
 
-For a single throwing asynchronous operation, use:
+For a single operation, keep ordinary `ViewData` on the model. The calling task owns the load.
 
 ```swift
-await entries.load(useCase.fetch)
+@MainActor
+final class ScoreModel {
+  let score = ViewData<Int>()
+
+  func refresh(using fetch: () async throws -> Int) async {
+    await score.load(fetch)
+  }
+}
 ```
+
+Render `AsyncContent(model.score)` and call `await model.refresh(using: fetch)` from a task
+or a button action's task. Errors appear in `score.phase`. Use the same method to try again.
+Ordinary data has no bound source for `reload()` or an automatic retry action.
 
 An already-cancelled task skips the operation. Loads and bound sources can update the same
 data in arrival order. Cancel an obsolete load's task to discard its result. See

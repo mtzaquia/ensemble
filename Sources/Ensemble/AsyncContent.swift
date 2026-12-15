@@ -34,8 +34,10 @@ public enum AsyncContentSource: Hashable, Sendable {
     case placeholder
 }
 
-/// Controls what ``AsyncContent`` renders before a successful value exists and while its data is
-/// loading.
+/// Controls empty and loading states for the legacy `loading:` initializers of ``AsyncContent``.
+///
+/// New calls use `placeholder:` for first-load content and retain usable values during refresh.
+/// There is no direct equivalent of ``hidden`` during refresh.
 ///
 /// When retry begins from visible failure content, that failure remains visible until the
 /// destination receives another result. The loading presentation does not replace it in between.
@@ -68,7 +70,10 @@ extension AsyncContentLoadingPolicy {
     }
 }
 
-/// Controls how ``AsyncContent`` uses its failure builder after its data fails.
+/// Controls the failure builder in the legacy policy initializers of ``AsyncContent``.
+///
+/// New calls use ``AsyncContentRetention``. Pass `retaining: .unlessFailure` to replace
+/// successful content with the failure view.
 public enum AsyncContentFailurePolicy {
     /// Renders the retained successful value when one exists, falling back to the failure builder
     /// otherwise.
@@ -78,7 +83,10 @@ public enum AsyncContentFailurePolicy {
     case failureContent
 }
 
-/// Controls what ``AsyncContent`` renders after failure when no failure builder is supplied.
+/// Controls failure without a failure builder in the legacy policy initializers of ``AsyncContent``.
+///
+/// New calls use ``AsyncContentRetention``. Pass `retaining: .unlessFailure` to hide
+/// successful content after failure.
 public enum AsyncContentFailureFallbackPolicy {
     /// Renders no content for the failure.
     case hidden

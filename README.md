@@ -45,6 +45,14 @@ Add the `Ensemble` product to the app target, then `import Ensemble` where it is
 properties use the `EnsembleMacros` compiler plugin; approve Xcode's macro trust prompt. Configure
 macro trust in unattended build environments before building the app.
 
+The five-minute example works with v3.1.0 and this checkout. Check the version in
+`Package.resolved` before using the other examples. The [v3.1.0 guides](https://github.com/mtzaquia/ensemble/tree/v3.1.0/docs)
+cover that release. This branch adds plain value streams, `ViewDataProducer`, new sink operations, `placeholder:`,
+`retaining:`, `.phaseTransition(_:)` and `.asyncContentAnimations(phase:content:)`.
+**A call with just content and failure builders now keeps usable content
+after a failed refresh.** See the [migration table](docs/presentation-policies.md#migrate-existing-calls)
+to keep the previous behavior.
+
 ## Five-minute start
 
 Declare a synchronous seed and a lazy source beside the presentation property:
@@ -114,17 +122,22 @@ struct EntriesView: View {
 }
 ```
 
-Use `make:` for a stream of Swift `Result` values. For other elements, add a `receive:` closure
-that takes the model, element, and sink. A hot source uses `refresh:` for explicit reloads and
-retries. A cold source fetches through its sequence and resubscribes on reload.
+## Choose how data arrives
 
-Use `@ViewDataSource(updates:)` when one producer owns its cache, stream, and loading policy.
-In this checkout, conform to `ViewDataProducer` and supply `availability`, `viewDataUpdates()`,
-and `viewDataLoad(_:)`. Streams of values and Swift `Result` work directly. For custom events,
-implement `viewDataReceive(_:into:)`.
+| What your app already has | Where to start |
+| --- | --- |
+| One async operation | Keep a `ViewData<Value>()` and [call `await data.load { try await fetch() }`](docs/sources-and-lifecycle.md#load-one-value). |
+| A stream of values, Swift `Result` or `ViewDataChange` | Return a fresh subscription from [`make:`](docs/source-backed-data.md#declare-the-source-once). |
+| A stream of custom events | Add [`receive:`](docs/source-backed-data.md#adapt-source-specific-updates) and call `sink.set(value)`, `sink.fail(error)` or `sink.reset()`. |
+| An object that manages a cache, subscriptions and loading | Return a [`ViewDataProducer`](docs/source-backed-data.md#loadable-sources) from `updates:`. |
+
+With `make:`, reload can resubscribe to a finite stream and wait for completion. For an ongoing
+stream, add `refresh:` to request work through the existing subscription and await that action.
 
 The [loadable sources guide](docs/source-backed-data.md#loadable-sources) covers cache changes,
 refresh failures, migration from v3.1.0, and an optional Continuum adapter.
+
+## Connect and reload
 
 Source properties are get-only and seeded on first read. Reads stay passive. `AsyncContent`
 requests connection when rendered; badges and conditional gates can connect from model startup:
@@ -155,6 +168,8 @@ caller cancellation. Each source handles its own failures. Stream updates can ar
 the batch returns. Pass a [reload reason](docs/sources-and-lifecycle.md#reload-reasons) as
 the first argument to send it to every source that accepts one.
 
+## Change the source
+
 Add `id:` to rebuild the source when an input changes. Writing `\Self.filter` lets Swift
 infer the model type in the callbacks.
 
@@ -176,10 +191,11 @@ With `make:`, rebinding keeps successful content. Use `reset()` before changing 
 the previous value should be discarded. With `updates:`, the new producer supplies its own seed.
 See [Source-backed data and v3 migration](docs/source-backed-data.md).
 
-On the development branch, the new `AsyncContent` initializers default to `retaining: .always`.
-Even with a failure builder, usable content stays visible after a failed refresh. Pass
-`retaining: .unlessFailure` to replace it with the failure view. Deprecated policy initializers
-keep their v3.1 defaults. See [migrating existing calls](docs/presentation-policies.md#migrate-existing-calls).
+## Present and animate content
+
+The new `AsyncContent` initializers default to `retaining: .always`. Pass
+`retaining: .unlessFailure` to replace usable content with the failure view on a failed refresh.
+Deprecated policy initializers keep their v3.1 defaults.
 
 Pass `placeholder:` for skeletons and redact only `source == .placeholder`.
 Successful empty collections and successful optional `nil` remain distinct from unavailable data.
@@ -190,10 +206,10 @@ views a fade. See [animation patterns and migration](docs/presentation-policies.
 
 ## Documentation
 
-- [Source-backed data and v3 migration](docs/source-backed-data.md) — lazy activation, property
-  macros, connection identity, and lifetime boundaries.
 - [Getting started](docs/getting-started.md) — connect a source, choose its reload behavior, and
   render the first result.
+- [Source-backed data and v3 migration](docs/source-backed-data.md) — lazy activation, property
+  macros, connection identity, and lifetime boundaries.
 - [Presentation policies](docs/presentation-policies.md) — choose placeholder, retained, hidden,
   and failure-content behavior per view.
 - [Sources and lifecycle](docs/sources-and-lifecycle.md) — adapt source update types and understand
@@ -201,6 +217,7 @@ views a fade. See [animation patterns and migration](docs/presentation-policies.
 - [Testing](docs/testing.md) — test passive seeds, connect source harnesses, and synchronize updates.
 - [Dependency context](docs/dependency-context.md) — understand callback timing and dependency propagation.
 - [Diagnostics](docs/diagnostics.md) — inspect load, binding, reload, and cancellation activity.
+- [LLM guide](llms.txt) — choose APIs for an app's resolved version and find examples and tests.
 
 ## Sample app
 

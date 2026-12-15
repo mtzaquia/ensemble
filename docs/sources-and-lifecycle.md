@@ -155,7 +155,7 @@ loading or calling the action. A source without `refresh:` still starts its cold
 
 ## Track connection identity
 
-Pass `id: \.selectedFilter` or a computed composite `Equatable` ID to the macro. Only that projection
+Pass `id: \Self.selectedFilter` or a key path to a computed composite `Equatable` ID to the macro. Only that projection
 is observed; factory construction runs untracked, including producer-internal reads. Equal IDs
 renew dependencies without replacing sinks, retries, connections, or running requests. Changed IDs
 reject obsolete callbacks and rebuild on the main actor. The same data survives. Sources declared

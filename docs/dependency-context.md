@@ -13,7 +13,8 @@ Main-actor isolation serializes access; it does not select task-local dependency
 | `make` | The connection's startup or rebind context; a reload can start a connection directly |
 | `receive` | The sequence-consumption task created for that connection |
 | `refresh` | The task invoking reload; retry creates a task from the retry invocation |
-| `updates` and producer `availability` | The first reader's context, then the connection context when identity changes |
+| `updates:` | The first reader's context, then the connection context when identity changes |
+| Producer `availability` | When selecting a producer. For `ViewDataProducer`, Ensemble rechecks the original cache in the connection context after creating the first iterator. |
 | Producer `viewDataLoad(_:)` | A task created from startup, rebind, reload, or retry. Joining an in-flight request uses that request's existing task. |
 
 Tasks inherit the task-local values present when they are created. Storing a closure does not pin

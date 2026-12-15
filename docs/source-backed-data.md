@@ -9,11 +9,26 @@ selects when to rebind. This guide describes the v3 development branch.
 
 | What you have | What to pass to `@ViewDataSource` |
 | --- | --- |
-| A stream of Swift `Result` values | `make:` returns the stream. |
-| A stream of custom events | `make:` returns the stream and `receive:` applies each event to the sink. |
+| A stream of plain values, Swift `Result` or `ViewDataChange` | `make:` returns the stream. |
+| A stream of custom events | `make:` returns the stream and [`receive:`](#adapt-source-specific-updates) applies each event to the sink. |
 | A `ViewDataProducer` that owns its cache, stream, and loading policy | `updates:` returns the producer. |
 
-Any of these can use `id:` to select a new source when an `Equatable` input changes.
+For example, `batches()` can return `AsyncStream<[Entry]>`, `AsyncStream<Result<[Entry], StoreError>>`
+or `AsyncStream<ViewDataChange<[Entry]>>`. All three use the same declaration.
+
+```swift
+@ViewDataSource(make: { (model: Self) in model.repository.batches() })
+var entries: ViewData<[Entry]>
+```
+
+Swift selects the [mapping](#handle-updates) using the stream element and the declared
+`ViewData` value type. A plain sequence needs no protocol conformance beyond `AsyncSequence`.
+Use `updates:` when a producer also supplies a cache and a load action.
+
+In v3.1.0 only Swift `Result` streams have a default adapter for `make:`. For plain arrays on
+that version, add `receive: { _, entries, sink in sink.receive(Result<[Entry], Never>.success(entries)) }`.
+
+Any of these declarations can use `id:` to select a new source when an `Equatable` input changes.
 
 ```swift
 @MainActor
@@ -146,11 +161,17 @@ Reload returns when the load action returns. Streamed results may arrive afterwa
 | `Result<Value, Failure>` | Present a success or report an error while keeping the previous value. |
 | `ViewDataChange<Value>` | Apply a `.result`, replace availability and error together with `.snapshot`, or clear both with `.reset`. |
 
-For other events, implement `viewDataReceive(_:into:)`. For example, a failed refresh can
+These defaults apply to both `make:` and `ViewDataProducer` through `updates:`. If the
+destination itself stores a result, as in `ViewData<Result<Int, StoreError>>`, a matching
+result element is a successful payload, even when that payload contains a failure.
+
+For other events, use [`receive:`](#adapt-source-specific-updates) with `make:` or implement
+`viewDataReceive(_:into:)` on the producer. For example, a failed refresh can
 deliver updated purchases and an error together. One call publishes both without an intermediate
 success.
 
 ```swift
+@MainActor
 func viewDataReceive(_ update: PurchaseUpdate, into sink: ViewDataSink<[Purchase]>) {
   sink.replace(value: update.availability, error: update.error)
 }
@@ -227,7 +248,8 @@ remains responsible for changes between iterator creation and registration.
 
 ## Rebind through connection identity
 
-The key path above projects the `Equatable` `selectedFilter`. Changing it selects a new connection:
+In the [declaration example](#declare-the-source-once), `id: \Self.selectedFilter` projects an
+`Equatable` filter. Changing it selects a new connection.
 
 ```swift
 model.selectedFilter = .favorites
@@ -264,7 +286,7 @@ struct ConnectionID: Equatable {
 var connectionID: ConnectionID {
   ConnectionID(repository: ObjectIdentifier(repository), filter: selectedFilter)
 }
-// On the declaration: id: \.connectionID
+// Use id: \Self.connectionID on the declaration.
 ```
 
 Include producer identity when the producer can be replaced. Ordinary or `@ObservationIgnored`
@@ -297,8 +319,31 @@ publish model mutations from a view's `body`.
 
 ## Adapt source-specific updates
 
-`make:` declarations have a default adapter for result streams. For application-defined update
-types, translate them with the owner and a connection-scoped sink.
+Add `receive:` to `make:` when you want to transform, filter or interpret the stream.
+An explicit adapter takes over the entire mapping. For example, a custom event can update
+the list, report a recoverable failure or invalidate the displayed data.
+
+```swift
+@ViewDataSource(
+  make: { (model: Self) in model.repository.events() },
+  receive: { _, event, sink in
+    switch event {
+    case .updated(let entries): sink.set(entries)
+    case .failed(let error): sink.fail(error)
+    case .invalidated: sink.reset()
+    }
+  }
+)
+var entries: ViewData<[Entry]>
+```
+
+`set` publishes a success, including an optional `nil`. `fail` keeps the last successful value.
+Use `sink.receive(result)` to forward a Swift result and `sink.apply(change)` for a
+`ViewDataChange`. When a single event carries new data and an error, publish both in one
+`sink.replace(value:error:)` call. Calling `set` followed by `fail` would publish two updates.
+
+Custom events can also update the owning model. Here the model is `@Observable` and the
+stream stays open across refreshes.
 
 ```swift
 @ViewDataSource(
