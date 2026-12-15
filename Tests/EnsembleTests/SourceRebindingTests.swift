@@ -175,17 +175,27 @@ struct SourceRebindingTests {
         #expect(data.retryAction == nil)
     }
 
-    @Test("Reload-disabled sources still connect and rebind their identity")
-    func disabledReload() async throws {
+    @Test("Disabling reload preserves hot and cold startup on connection and rebind", arguments: [false, true])
+    func disabledReload(hot: Bool) async throws {
         let model = RebindingModel()
         defer { withExtendedLifetime(model) {} }
-        let data = model.passive
+        let data = hot ? model.passiveHot : model.passive
+        await data.reload()
+        #expect(model.source.requests.isEmpty)
         data.connect()
         try #require(await eventually { model.source.requests.count == 1 })
+        #expect(data.phase.kind == (hot ? .success : .loading))
+        #expect(data.latestValue == .available(7))
         #expect(data.retryAction == nil)
-        await data.reload()
+        model.source.requests[0].producer.yield(.success(41))
+        try #require(await eventually { data.latestValue == .available(41) })
+
+        await data.reload(.userInitiated)
         model.query = 1
         try #require(await eventually { model.source.requests.count == 2 })
+        #expect(model.source.requests.map(\.query) == [0, 1])
+        #expect(data.phase.kind == (hot ? .success : .loading))
+        #expect(data.latestValue == .available(41))
         #expect(data.retryAction == nil)
         #expect(model.source.refreshes == 0)
         model.source.requests[1].producer.yield(.success(42))
@@ -239,11 +249,22 @@ private final class RebindingModel {
 
     @ViewDataSource(
         id: \.connectionID,
+        initial: { (model: Self) in .available(model.seedInput) },
         make: { (model: Self) in model.source.values(for: model.selectedQuery) },
         allowsReload: false
     )
     @ObservationIgnored
     var passive: ViewData<Int>
+
+    @ViewDataSource(
+        id: \.connectionID,
+        initial: { (model: Self) in .available(model.seedInput) },
+        make: { (model: Self) in model.source.values(for: model.selectedQuery) },
+        refresh: { model, _ in model.source.refresh(for: model.selectedQuery) },
+        allowsReload: false
+    )
+    @ObservationIgnored
+    var passiveHot: ViewData<Int>
 }
 
 private final class RebindingSource {

@@ -514,7 +514,7 @@ struct AsyncContentTests {
         defer { withExtendedLifetime(dataFixture) {} }
         let data = dataFixture.data
         data.connect()
-        #expect(await eventually { continuations.count == 1 })
+        try #require(await eventually { continuations.count == 1 })
 
         continuations[0].yield(.failure(.expected))
         #expect(await eventually { data.phase.kind == .failure })
@@ -524,7 +524,7 @@ struct AsyncContentTests {
 
         let firstRetry = try #require(initialFailure.retryAction)
         firstRetry()
-        #expect(await eventually { continuations.count == 2 && data.phase.kind == .loading })
+        try #require(await eventually { continuations.count == 2 && data.phase.kind == .loading })
 
         let firstRetryingFailure = try #require(
             placeholderLoadingContent(data).rendering.failure
@@ -539,7 +539,7 @@ struct AsyncContentTests {
 
         let secondRetry = try #require(subsequentFailure.retryAction)
         secondRetry()
-        #expect(await eventually { continuations.count == 3 && data.phase.kind == .loading })
+        try #require(await eventually { continuations.count == 3 && data.phase.kind == .loading })
 
         let secondRetryingFailure = try #require(
             placeholderLoadingContent(data).rendering.failure

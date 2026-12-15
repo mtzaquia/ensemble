@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Ignore queued retries after a connection changes. Disabling reload preserves hot and cold startup.
 - Defer value comparisons until the first read of `latestValueRevision`.
 
 ## v3.1.0

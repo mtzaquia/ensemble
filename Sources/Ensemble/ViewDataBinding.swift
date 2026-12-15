@@ -33,14 +33,12 @@ final class ViewDataBinding<Value> {
         case resubscribe
         case refresh(@MainActor (ViewDataReloadReason) -> (@MainActor () async -> Void)?)
         case loadable
-        case disabled
 
         var logMode: EnsembleReloadMode {
             switch self {
             case .resubscribe: .resubscribe
             case .refresh: .refresh
             case .loadable: .loadable
-            case .disabled: .disabled
             }
         }
     }
@@ -53,6 +51,7 @@ final class ViewDataBinding<Value> {
     private let makeConnection: Connect
     private let observeIdentity: @MainActor (@escaping @Sendable () -> Void) -> Bool?
     private let reloadBehavior: ReloadBehavior
+    private let allowsReload: Bool
     private let logSource: EnsembleLogSource
     private weak var destination: ViewData<Value>?
     private var activationTask: Task<Void, Never>?
@@ -84,9 +83,7 @@ final class ViewDataBinding<Value> {
         receive: @escaping @MainActor (Owner, Source.Element, ViewDataSink<Value>) -> Void
     ) {
         let reloadBehavior: ReloadBehavior
-        if !allowsReload {
-            reloadBehavior = .disabled
-        } else if let refresh {
+        if let refresh {
             reloadBehavior = .refresh { [weak owner] reason in
                 guard let owner else { return nil }
                 return { await refresh(owner, reason) }
@@ -99,7 +96,7 @@ final class ViewDataBinding<Value> {
             receive(owner, element, sink)
         }
         self.init(destination: destination, owner: owner, declaration: declaration, id: id,
-                  reloadBehavior: reloadBehavior, makeConnection: connect)
+                  reloadBehavior: reloadBehavior, allowsReload: allowsReload, makeConnection: connect)
     }
 
     convenience init<Owner: AnyObject, ID: Equatable, Source: ViewDataLoadableSource<Value>>(
@@ -129,7 +126,7 @@ final class ViewDataBinding<Value> {
         }
         self.init(
             destination: destination, owner: owner, declaration: declaration, id: id,
-            initialID: .some(initialID), reloadBehavior: .loadable
+            initialID: .some(initialID), reloadBehavior: .loadable, allowsReload: true
         ) { [weak owner] binding, revision in
             if binding.loadableSource == nil {
                 guard let owner else { return false }
@@ -155,6 +152,7 @@ final class ViewDataBinding<Value> {
         id: @escaping @MainActor (Owner) -> ID,
         initialID: ID? = nil,
         reloadBehavior: ReloadBehavior,
+        allowsReload: Bool,
         makeConnection: @escaping Connect
     ) {
         var previousIdentity = initialID
@@ -167,6 +165,7 @@ final class ViewDataBinding<Value> {
             return changed
         }
         self.reloadBehavior = reloadBehavior
+        self.allowsReload = allowsReload
         self.makeConnection = makeConnection
         self.destination = destination
         self.logSource = EnsembleLogSource(declaration: declaration, destination: ObjectIdentifier(destination))
@@ -194,12 +193,12 @@ final class ViewDataBinding<Value> {
     }
 
     func reload(reason: ViewDataReloadReason?, trigger: EnsembleReloadTrigger = .reload) async {
-        guard !Task.isCancelled, isActive else { return }
-        if case .disabled = reloadBehavior { return }
+        guard allowsReload, !Task.isCancelled, isActive else { return }
         activate(reason: .reload, startsInitialLoad: reason == nil)
         guard isConnected, let destination else { return }
         updateIdentityIfNeeded()
-        guard isActive else { return }
+        // Resolving a changed identity cancels the old connection's queued retry.
+        guard isActive, !Task.isCancelled else { return }
         switch reloadBehavior {
         case .resubscribe:
             ensembleLog.ensembleDebug(.reloadRequested(
@@ -231,8 +230,6 @@ final class ViewDataBinding<Value> {
             }
         case .loadable:
             await reloadLoadable(reason: reason, trigger: trigger)
-        case .disabled:
-            break
         }
     }
 
@@ -311,7 +308,7 @@ final class ViewDataBinding<Value> {
 
     private func start(reason: EnsembleConnectionReason, startsInitialLoad: Bool = true) {
         switch reloadBehavior {
-        case .resubscribe, .disabled:
+        case .resubscribe:
             reconnect(startsLoading: true, reason: reason)
         case .refresh:
             reconnect(startsLoading: false, reason: reason)
@@ -329,21 +326,26 @@ final class ViewDataBinding<Value> {
         connectionValidity = SourceValidity()
         let currentRevision = revision
         ensembleLog.ensembleDebug(.bindingStarted(
-            source: logSource, generation: currentRevision, reason: reason, reload: reloadBehavior.logMode
+            source: logSource, generation: currentRevision, reason: reason,
+            reload: allowsReload ? reloadBehavior.logMode : .disabled
         ))
-        if case .disabled = reloadBehavior {
-            destination.removeRetryAction()
-        } else {
+        if allowsReload {
             destination.installRetryAction(ViewDataRetryAction { [weak self] in
                 guard let self, self.accepts(currentRevision) else { return }
                 self.retryTask?.cancel()
                 self.retryRevision &+= 1
                 let request = self.retryRevision
                 self.retryTask = Task { [weak self] in
-                    await self?.reload(reason: .userInitiated, trigger: .retry)
-                    if let self, self.retryRevision == request { self.retryTask = nil }
+                    guard let self else { return }
+                    // Another reload can replace the connection without changing its identity.
+                    if self.revision == currentRevision {
+                        await self.reload(reason: .userInitiated, trigger: .retry)
+                    }
+                    if self.retryRevision == request { self.retryTask = nil }
                 }
             })
+        } else {
+            destination.removeRetryAction()
         }
         if startsLoading { beginLoading() }
         if !makeConnection(self, currentRevision), accepts(currentRevision) { disconnect(reason: .ownerReleased) }

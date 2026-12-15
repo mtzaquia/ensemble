@@ -102,6 +102,53 @@ struct ConnectionIdentityTests {
         #expect(model.source.producers.count == 3)
     }
 
+    @Test("A queued retry cannot refresh a replacement identity")
+    func queuedRetryOnIdentityChange() async throws {
+        let model = PresentationIdentityModel()
+        defer { withExtendedLifetime(model) {} }
+        let data = model.data
+        data.connect()
+        try #require(await eventually { model.source.producers.count == 1 })
+        model.source.producers[0].yield(.failure(.offline))
+        try #require(await eventually { data.phase.kind == .failure })
+        let retry = try #require(data.retryAction)
+
+        // Change identity before the queued retry gets its turn on the main actor.
+        retry()
+        model.hero.set(Wallet(id: 7, title: "New wallet"))
+
+        try #require(await eventually { model.source.producers.count == 2 })
+        #expect(model.source.ids == [nil, 7])
+        #expect(model.source.refreshes == 0)
+
+        let currentRetry = try #require(data.retryAction)
+        currentRetry()
+        #expect(await eventually { model.source.refreshes == 1 })
+    }
+
+    @Test("A queued retry cannot replace a newer cold reload of the same identity")
+    func queuedRetryAfterColdReload() async throws {
+        var subscriptions = 0
+        let model = SourceFixture<Int, _>(make: {
+            subscriptions += 1
+            return AsyncStream<Result<Int, IdentityFailure>> { continuation in
+                continuation.yield(subscriptions == 1 ? .failure(.offline) : .success(subscriptions))
+                continuation.finish()
+            }
+        })
+        defer { withExtendedLifetime(model) {} }
+        let data = model.data
+        await data.reload()
+        try #require(data.phase.kind == .failure)
+        let retry = try #require(data.retryAction)
+
+        retry()
+        await data.reload()
+
+        #expect(subscriptions == 2)
+        #expect(data.latestValue == .available(2))
+    }
+
     @Test("Equal IDs keep completed sources complete and retry usable")
     func completedConnection() async throws {
         let model = PresentationIdentityModel()
