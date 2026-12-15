@@ -27,35 +27,26 @@ value and belongs in the content builder.
 
 ### Choose loading behavior
 
-Pass an `AsyncContentLoadingPolicy` through `loading`:
-
-| Policy | Empty or loading rendering |
-| --- | --- |
-| `.hidden` | Nothing |
-| `.retained` | Retained content when available; otherwise nothing |
-| `.placeholder(value)` | Retained content when available; otherwise placeholder content |
-
-The default is `.retained`. Use a placeholder for first-load skeletons while preserving useful
-content during later refreshes:
+The development branch adds `placeholder:` and `retaining:`. Both keep renderable content
+visible during refresh. For a first load, omit the placeholder to show nothing or supply
+a value to render skeletons immediately.
 
 ```swift
 AsyncContent(
   viewModel.entries,
-  loading: .placeholder(Entry.placeholders)
+  placeholder: Entry.placeholders
 ) { entries, source in
   EntryRows(entries)
     .redacted(reason: source == .placeholder ? .placeholder : [])
 }
 ```
 
-The loading policy applies before a source starts, so a placeholder participates in the first
-layout pass. When retry begins from visible failure content, that failure stays visible until the
-source produces another success or failure. Retained or placeholder loading content does not
-replace the failure in between.
+The placeholder participates in the first layout pass before a source starts. If a failure
+view is already visible when retry begins, it stays in place until the next result arrives.
 
 ### Keep successful content visible throughout refresh
 
-`.placeholder(value)` is a fallback when no suitable successful value exists. It does not replace
+A placeholder is a fallback when no suitable successful value exists. It does not replace
 retained content when a refresh starts, even when the request is slow. Both `load(_:)` and
 `reload()` preserve the destination's latest successful value while changing its phase to loading.
 
@@ -65,8 +56,7 @@ successful data and can remain readable and interactive during refresh or recove
 ```swift
 AsyncContent(
   viewModel.entries,
-  loading: .placeholder(Entry.placeholders),
-  failure: .retained
+  placeholder: Entry.placeholders
 ) { entries, source in
   List {
     if entries.isEmpty {
@@ -91,7 +81,7 @@ A successfully loaded empty collection stays an empty state during refresh; it i
 show skeleton rows. With `unwrapping:`, a successful `nil` cannot supply content to the builder,
 so an explicit placeholder can still be used while loading. See [Render optional values](#render-optional-values).
 
-| Situation with `.placeholder(value)` | Builder input |
+| Situation with `placeholder:` | Builder input |
 | --- | --- |
 | Before the first result, including the first layout pass | Supplied placeholder, `.placeholder` |
 | Refresh with a previous successful value, for the entire request | Previous value, `.retained` |
@@ -124,20 +114,27 @@ slow, and manually completed refreshes, retained empty results, failure, and exp
 
 ### Choose failure behavior
 
-An initializer with a failure builder accepts `AsyncContentFailurePolicy`:
+Use `retaining:` to decide whether an error should replace successful content in this view.
+Both choices leave the stored value in `ViewData` intact.
 
-| Policy | Failure rendering |
-| --- | --- |
-| `.retained` | Retained content when available; otherwise the failure builder |
-| `.failureContent` | The failure builder |
+| Situation | `.always` | `.unlessFailure` |
+| --- | --- | --- |
+| Loading without usable content | Placeholder or nothing | Placeholder or nothing |
+| Failure without usable content | Failure view or nothing | Failure view or nothing |
+| Loading with usable content | Retained content | Retained content |
+| Failure with usable content | Retained content | Failure view or nothing |
 
-The default is `.failureContent`:
+The new initializers default to `.always`, with or without a placeholder or failure builder. The failure
+builder still handles a failed first load when there is no usable value. If a refresh fails,
+the view keeps the last usable value and `ViewData.phase` reports the failure.
+
+Choose `.unlessFailure` when an error should replace the previous result.
 
 ```swift
 AsyncContent(
   viewModel.profile,
-  loading: .placeholder(Profile.placeholder),
-  failure: .failureContent
+  placeholder: Profile.placeholder,
+  retaining: .unlessFailure
 ) { profile, source in
   ProfileCard(profile)
     .redacted(reason: source == .placeholder ? .placeholder : [])
@@ -156,18 +153,31 @@ AsyncContent(
 }
 ```
 
-An initializer without a failure builder accepts `AsyncContentFailureFallbackPolicy` instead:
+Connected sources that support reload supply an optional retry action. It uses
+the binding's [reload behavior](sources-and-lifecycle.md#reload-sources).
 
-| Policy | Failure rendering |
+### Migrate existing calls
+
+**Behavior change since v3.1.** A call with just content and failure builders now selects
+the new initializer. It keeps usable content after a failed refresh, so a retry button inside
+the failure builder stays hidden. Add `retaining: .unlessFailure` to show the error and retry
+button on every failure. This applies to both regular and `unwrapping:` calls.
+
+Passing `loading:` or a `failure:` policy selects a deprecated initializer. These four
+initializers keep their v3.1 defaults. With a failure builder they replace content on failure.
+Without one they retain usable content. Explicit policy choices still take precedence.
+
+| v3.1 arguments | Arguments that preserve v3.1 behavior |
 | --- | --- |
-| `.hidden` | Nothing |
-| `.retained` | Retained content when available; otherwise nothing |
+| No policies, with a failure builder | `retaining: .unlessFailure` |
+| `loading: .placeholder(value), failure: .retained` | `placeholder: value` |
+| `loading: .placeholder(value)` with a failure builder | `placeholder: value, retaining: .unlessFailure` |
+| `failure: .retained` | `retaining: .always` |
+| `failure: .failureContent` with a builder or `failure: .hidden` without one | `retaining: .unlessFailure` |
 
-The default is `.retained`. Separate policy types prevent selecting failure content when no failure
-builder exists.
-
-Connected sources that support reload supply an optional retry action. It uses the binding's
-[reload behavior](sources-and-lifecycle.md#reload-sources).
+There is no direct replacement for `loading: .hidden` during refresh. For a section that
+should only show the latest successful result, use `retaining: .unlessFailure` and wrap
+the section in `if source == .latest` inside the content builder.
 
 ## Render optional values
 
@@ -206,7 +216,8 @@ placeholder-to-content behavior:
 ```swift
 AsyncContent(
   viewModel.entries,
-  loading: .placeholder(Entry.placeholders)
+  placeholder: Entry.placeholders,
+  retaining: .unlessFailure
 ) { entries, source in
   EntryRows(entries)
     .redacted(reason: source == .placeholder ? .placeholder : [])
@@ -305,10 +316,7 @@ List {
     ActivitySection(activity: activity, source: source)
   }
 
-  AsyncContent(
-    viewModel.account,
-    failure: .retained
-  ) { account, source in
+  AsyncContent(viewModel.account) { account, source in
     AccountSection(account: account, source: source)
   }
 }

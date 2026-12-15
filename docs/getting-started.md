@@ -38,9 +38,11 @@ Callbacks receive a weakly held owner. In an `@Observable` model, put `@Observat
 
 ## Render the data
 
+The development branch supports `placeholder:`. In v3.1, use `loading: .placeholder(Entry.placeholders)`.
+
 ```swift
 List {
-  AsyncContent(viewModel.entries, loading: .placeholder(Entry.placeholders)) { entries, source in
+  AsyncContent(viewModel.entries, placeholder: Entry.placeholders) { entries, source in
     ForEach(entries) { entry in
       Text(entry.title)
         .redacted(reason: source == .placeholder ? .placeholder : [])
@@ -62,8 +64,9 @@ Connection is scheduled outside the current call stack and repeated calls share 
 The same startup choice applies to nested sections needed alongside their parent, conditional
 charts needed before display, and model-only stream consumers. See the
 [startup table](source-backed-data.md#connect-without-rendering) and [testing guide](testing.md).
-The seed is immediately renderable; no startup task delays it. Default loading and failure policies
-retain the latest successful value. Empty collections are successes: render their empty state inside
+The seed is immediately renderable. By default, `AsyncContent` keeps usable content through
+refresh and failure, even with a failure builder. Pass `retaining: .unlessFailure` to show
+the failure view instead. Empty collections are successes, so render their empty state inside
 the content builder. See [Presentation policies](presentation-policies.md) for failure UI and retry.
 
 Every consumer shares the property’s one connection. Hiding or removing content does not stop it

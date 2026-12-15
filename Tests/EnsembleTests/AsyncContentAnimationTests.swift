@@ -191,7 +191,7 @@ struct AsyncContentAnimationTests {
         let data = ViewData<[Int]?>()
         let marker = ListMovementProbe()
         let host = makeHost(List {
-            AsyncContent(unwrapping: data, loading: .hidden) { rows, _ in
+            AsyncContent(unwrapping: data) { rows, _ in
                 Section("Async") {
                     ForEach(rows, id: \.self) { id in Text("Row \(id)") }
                 }
@@ -266,7 +266,7 @@ struct AsyncContentAnimationTests {
         let probe = AnimationProbe()
         let host = makeHost(
             AsyncContent(outer) { _, _ in
-                AsyncContent(inner, loading: .placeholder(0)) { value, _ in
+                AsyncContent(inner, placeholder: 0) { value, _ in
                     ProbeView(value: value, probe: probe)
                 }
             }
@@ -443,7 +443,7 @@ private struct AnimationFixture: View {
             .phaseAnimation(nil)
 
             VStack {
-                AsyncContent(data, loading: .placeholder(0)) { value, source in
+                AsyncContent(data, placeholder: 0) { value, source in
                     ProbeView(value: value, tag: String(describing: source), probe: inherited)
                 }
             }

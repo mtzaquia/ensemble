@@ -87,7 +87,7 @@ public enum AsyncContentFailureFallbackPolicy {
     case retained
 }
 
-private enum AsyncContentFailureRendering {
+enum AsyncContentFailureRendering {
     case hidden
     case retainedOrHidden
     case retainedOrFailure
@@ -158,7 +158,7 @@ extension AsyncContentRendering {
     }
 }
 
-private enum AsyncContentData<Value> {
+enum AsyncContentData<Value> {
     case value(ViewData<Value>)
     case optionalValue(ViewData<Value?>)
 
@@ -202,6 +202,11 @@ struct AsyncContentPresentation<Value> {
 }
 
 /// Renders a ``ViewData`` value according to view-local loading and failure policies.
+///
+/// By default, successful content stays visible through refresh and failure, even with a
+/// failure builder. Use `retaining: .unlessFailure` to replace it on failure. Pass `placeholder:`
+/// to show fallback content while empty or loading without a renderable value.
+/// Deprecated loading-policy initializers keep their original failure defaults.
 ///
 /// `AsyncContent` does not impose a list, section, stack, or other layout container. Its policies
 /// apply only to the content produced by this instance, whether that content is a row, section, or
@@ -254,8 +259,7 @@ public struct AsyncContent<Value, Content: View, FailureContent: View>: View {
 
     /// Creates content with a dedicated failure view.
     ///
-    /// By default, loading renders the retained successful value when one exists, and a failure
-    /// replaces this content with the failure builder.
+    /// This legacy initializer keeps content while loading and replaces it on failure by default.
     ///
     /// The failure builder runs for ``AsyncContentFailurePolicy/failureContent`` and for
     /// ``AsyncContentFailurePolicy/retained`` when no retained successful value exists. It does not
@@ -270,6 +274,7 @@ public struct AsyncContent<Value, Content: View, FailureContent: View>: View {
     ///     retained, or a placeholder.
     ///   - failureContent: A builder receiving the error and the binding's configured retry action,
     ///     when available.
+    @available(*, deprecated, message: "Use retaining: .unlessFailure for failure replacement or .always to retain content. Use placeholder: for first-load content.")
     public init(
         _ data: ViewData<Value>,
         loading: AsyncContentLoadingPolicy<Value> = .retained,
@@ -302,6 +307,7 @@ public struct AsyncContent<Value, Content: View, FailureContent: View>: View {
     ///   - failure: The presentation used after `data` receives a failure.
     ///   - content: A builder receiving the rendered value and whether its source is latest,
     ///     retained, or a placeholder.
+    @available(*, deprecated, message: "Use placeholder: for first-load content. Pass retaining: .unlessFailure to hide content on failure.")
     public init(
         _ data: ViewData<Value>,
         loading: AsyncContentLoadingPolicy<Value> = .retained,
@@ -317,7 +323,7 @@ public struct AsyncContent<Value, Content: View, FailureContent: View>: View {
         )
     }
 
-    private init(
+    init(
         data: AsyncContentData<Value>,
         loading: AsyncContentLoadingPolicy<Value>,
         failureRendering: AsyncContentFailureRendering,
@@ -335,6 +341,7 @@ public struct AsyncContent<Value, Content: View, FailureContent: View>: View {
 extension AsyncContent {
     /// Creates content by unwrapping each non-`nil` value, with a dedicated failure view.
     ///
+    /// This legacy initializer replaces content on failure by default.
     /// A successful `nil` value omits the content without changing the underlying ``ViewData``
     /// phase. Loading and failure policies cannot present a retained `nil` as content. While the
     /// phase is empty or loading, an explicit placeholder is still rendered because it is
@@ -348,6 +355,7 @@ extension AsyncContent {
     ///     retained, or a placeholder.
     ///   - failureContent: A builder receiving the error and the binding's configured retry action,
     ///     when available.
+    @available(*, deprecated, message: "Use retaining: .unlessFailure for failure replacement or .always to retain content. Use placeholder: for first-load content.")
     public init(
         unwrapping data: ViewData<Value?>,
         loading: AsyncContentLoadingPolicy<Value> = .retained,
@@ -377,6 +385,7 @@ extension AsyncContent {
     ///   - failure: The presentation used after `data` receives a failure.
     ///   - content: A builder receiving the unwrapped value and whether its source is latest,
     ///     retained, or a placeholder.
+    @available(*, deprecated, message: "Use placeholder: for first-load content. Pass retaining: .unlessFailure to hide content on failure.")
     public init(
         unwrapping data: ViewData<Value?>,
         loading: AsyncContentLoadingPolicy<Value> = .retained,

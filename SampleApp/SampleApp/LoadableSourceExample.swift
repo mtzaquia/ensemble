@@ -79,7 +79,7 @@ private struct LoadableEntriesSection: View {
 
     var body: some View {
         Section("Entries") {
-            AsyncContent(data) { entries, source in
+            AsyncContent(data, retaining: .unlessFailure) { entries, source in
                 SampleEntryRows(entries: entries, source: source)
             } failure: { error, retry in
                 Text(error.localizedDescription)

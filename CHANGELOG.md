@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Behavior change** — New `AsyncContent` initializers default to `retaining: .always`.
+  A call with just content and failure builders now selects a new initializer and keeps usable
+  content after a failed refresh. Pass `retaining: .unlessFailure` to show the error and retry
+  button instead. Both regular and `unwrapping:` forms accept `placeholder:` for first-load content.
+- Deprecated the four `AsyncContent` initializers that take `loading:` and a failure policy.
+  They keep their v3.1 defaults. See [migrating existing calls](docs/presentation-policies.md#migrate-existing-calls).
 - `ViewDataProducer` accepts streams of values, Swift `Result`, or `ViewDataChange` directly.
   Implement `viewDataReceive(_:into:)` for custom events. Use `sink.replace(value:error:)`
   to publish a snapshot and refresh error in one update.

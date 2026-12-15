@@ -176,7 +176,12 @@ With `make:`, rebinding keeps successful content. Use `reset()` before changing 
 the previous value should be discarded. With `updates:`, the new producer supplies its own seed.
 See [Source-backed data and v3 migration](docs/source-backed-data.md).
 
-When adding skeletons, use `loading: .placeholder(...)` and redact only `source == .placeholder`.
+On the development branch, the new `AsyncContent` initializers default to `retaining: .always`.
+Even with a failure builder, usable content stays visible after a failed refresh. Pass
+`retaining: .unlessFailure` to replace it with the failure view. Deprecated policy initializers
+keep their v3.1 defaults. See [migrating existing calls](docs/presentation-policies.md#migrate-existing-calls).
+
+Pass `placeholder:` for skeletons and redact only `source == .placeholder`.
 Successful empty collections and successful optional `nil` remain distinct from unavailable data.
 The [presentation guide](docs/presentation-policies.md) covers loading, failure, and animation.
 
