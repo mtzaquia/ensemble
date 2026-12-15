@@ -98,13 +98,13 @@ behavior. `Ensemble.reload(...)` runs independent requests concurrently.
 ## Synchronize ongoing streams with the fixture
 
 For an ongoing stream, call `connect()` and await a fixture-controlled subscription or update signal
-before asserting. A continuation or an acknowledgement from `receive` can signal that the sink has
-applied an outcome. Use bounded waits so a missed connection fails the test instead of hanging.
+before asserting. A signal from `map:` or `viewDataChange(for:)` precedes the presentation update.
+Wait for the expected `phase` and `latestValue` with a deadline so a missed update fails the test.
 Avoid sleeps and assumptions about how many executor turns an update needs.
 
 Returning from synchronous `connect()` does not mean the producer is ready. With `.perform`, `reload()` awaits
-the action, but streamed outcomes can be processed afterward. Await the fixture's update
-acknowledgement when asserting presentation after that action. Do not await completion of an endless
+the action, but streamed outcomes can be processed afterward. Wait for the expected presentation
+after that action. Do not await completion of an endless
 sequence. Give it a `.perform` action when testing requests.
 
 For a throwing refresh, check the failure and retained value after `reload()` returns.
@@ -112,8 +112,8 @@ Retry without emitting and check that the failure remains. Then emit a success a
 recovery. For `.disabled`, call `connect()` to subscribe and verify that `reload()` starts no work.
 
 Keep the owning model alive throughout a source test. Retaining only its `ViewData` does not retain
-the source's lifetime. To test teardown, release the model deliberately and verify that retained
-sinks and retries can no longer change its data.
+the source's lifetime. To test teardown, release the model deliberately and verify that late
+updates and retained retries can no longer change its data.
 
 ## Test loadable producers
 
@@ -144,7 +144,7 @@ Start the source, await its initial subscription, and mutate observable identity
 actor. When several inputs form one update, change them in one synchronous operation. An intervening
 `await`, reload, or reentrant callback can observe a partially updated model.
 
-Check that an unequal ID selects the new producer and rejects old sinks, while an equal ID preserves
+Check that an unequal ID selects the new producer and rejects stale updates, while an equal ID preserves
 the subscription, pending work, and retry. A `stream:` declaration retains success on rebinding.
 A `producer:` declaration replaces it with the new producer's availability.
 

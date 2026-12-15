@@ -11,7 +11,7 @@ Main-actor isolation serializes access; it does not select task-local dependency
 | `initial` | Synchronously in the first property reader's context, even if the source stays dormant |
 | `id` | When identity is evaluated for startup, a notification, or a subsequent result/reload check. A loadable source also reads it with its first seed. |
 | `stream` | The connection's startup or rebind context; a reload can start a connection directly |
-| `receive` | The sequence-consumption task created for that connection |
+| Stream `map:` or producer `viewDataChange(for:)` | The sequence-consumption task created for that connection |
 | `refresh: .perform` action | The task invoking reload. Retry creates a task from the retry invocation. |
 | `producer:` | The first reader's context, then the connection context when identity changes |
 | Producer `availability` | When selecting a producer. For `ViewDataProducer`, Ensemble rechecks the original cache in the connection context after creating the first iterator. |
@@ -20,7 +20,7 @@ Main-actor isolation serializes access; it does not select task-local dependency
 Tasks inherit the task-local values present when they are created. Storing a closure does not pin
 ambient task locals to the time it was declared or to the owner's initialization. Consequently,
 creating a model in context A, first reading it in B, connecting in C, and reloading in D can run
-`initial` in B, `stream`/`receive` in C, and the `.perform` action in D.
+`initial` in B, `stream` and `map` in C, and the `.perform` action in D.
 
 An identity notification normally schedules rebinding from the mutator's context. A subsequent
 callback or reload can check the identity sooner. Keep the projection pure and based on owner-held

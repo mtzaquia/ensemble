@@ -127,8 +127,12 @@ struct EntriesView: View {
 | --- | --- |
 | One async operation | Keep a `ViewData<Value>()` and [call `await data.load { try await fetch() }`](docs/sources-and-lifecycle.md#load-one-value). |
 | A stream of values or Swift `Result` | Return a fresh subscription from [`stream:`](docs/source-backed-data.md#declare-the-source-once). |
-| A stream of custom events | Add [`receive:`](docs/source-backed-data.md#adapt-source-specific-updates) and call `sink.set(value)`, `sink.fail(error)` or `sink.reset()`. |
-| An object that manages a cache, subscriptions and loading | Return a [`ViewDataProducer`](docs/source-backed-data.md#loadable-sources) from `producer:`. |
+| A stream of custom events | Add [`map:`](docs/source-backed-data.md#adapt-source-specific-updates) to `stream:`. Return one change or `nil` to skip an event. |
+| An object that manages subscriptions and loading | Return a [`ViewDataProducer`](docs/source-backed-data.md#loadable-sources) from `producer:`. Its cache is optional. |
+
+For custom events, `map:` on a stream and `viewDataChange(for:)` on a producer return
+the same [`ViewDataChange`](docs/source-backed-data.md#handle-updates). Use `.set(value)`,
+`.fail(error)` or `.reset`. Return `.snapshot(value:error:)` to update both together.
 
 Every `stream:` declaration requires a [refresh policy](docs/sources-and-lifecycle.md#reload-sources).
 
@@ -195,7 +199,7 @@ var entries: ViewData<[Entry]>
 ```
 
 Only the `id` projection is observed. An unequal identity rebuilds the connection; equal identities
-preserve it, including its sinks and retry. `stream` runs untracked, including producer internals.
+preserve it, including pending work and retry. `stream` runs untracked, including producer internals.
 Without `id`, source changes do not trigger automatic rebinding. Reload and retry keep their
 configured refresh policy. Use a computed `Equatable` identity for multiple inputs,
 including mutable producer identity.

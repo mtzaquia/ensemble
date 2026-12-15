@@ -311,8 +311,8 @@ withTransaction(transaction) {
 ```
 
 This applies to the synchronous reset. A later asynchronous result has its own transaction.
-When a producer receives a value and a refresh error together, publish them with
-`sink.replace(value:error:)`. Splitting one snapshot into two writes can give the native
+When a producer receives a value and a refresh error together, return one
+`.snapshot(value:error:)`. Splitting one snapshot into two writes can give the native
 list an intermediate transaction and cause a jump.
 
 ### Migrate existing animations

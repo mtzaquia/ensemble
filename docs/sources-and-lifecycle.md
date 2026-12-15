@@ -40,7 +40,7 @@ application-wide model keeps its connected sources running. Entering the backgro
 that model. Producer-specific suspension and background execution remain application concerns.
 
 Releasing the model cancels its subscription and retry work and invalidates pending identity
-callbacks. This also happens when another object retains its `ViewData`, sink, or retry action.
+callbacks. This also happens when another object retains its `ViewData` or retry action.
 The retained data keeps its presentation, but source reload becomes inert. Models released before
 scheduled activation runs start no source work.
 
@@ -130,7 +130,7 @@ request. Awaiting that earlier request can finish while the newer request contin
 
 ## Adapt source-specific updates
 
-Use the `stream:` macro's `receive` adapter to translate application-defined update types.
+Use the `stream:` macro's `map:` argument to translate application-defined update types.
 
 ```swift
 enum EntriesUpdate {
@@ -141,10 +141,10 @@ enum EntriesUpdate {
 @ViewDataSource(
   stream: { (model: Self) in model.useCase.updates() },
   refresh: .perform { model, _ in await model.useCase.reload() },
-  receive: { _, update, sink in
+  map: { _, update in
     switch update {
-    case .result(let result): sink.receive(result)
-    case .invalidate: sink.reset()
+    case .result(let result): ViewDataChange(result)
+    case .invalidate: .reset
     }
   }
 )
@@ -152,20 +152,19 @@ enum EntriesUpdate {
 var entries: ViewData<[Entry]>
 ```
 
-The handler runs on the main actor after the binding accepts the element. Its `ViewDataSink` is scoped
-to that connection: retaining it does not let obsolete work update a replacement connection. Reset
-clears presentation without stopping the source. A later source result can recover it.
+The mapping receives the owner and element on the main actor. Return one
+[change](source-backed-data.md#handle-updates) or `nil` to skip the element.
+Ensemble checks the connection before mapping and again before applying the returned change.
+A reset clears presentation without stopping the source. A later result can recover it.
 
-Adapters receive the owner, element, and sink. Use `_` for an unused owner. Sink changes apply
-synchronously, and reads made by the adapter do not become source-selection dependencies.
-The same adapter works with any refresh policy. With `.disabled`, the adapter still receives
-updates on connection and after identity changes.
+Use `_` for an unused owner. Reads made by the mapping do not become source-selection
+dependencies. The same mapping works with every refresh policy, including `.disabled`.
 
 ## Track connection identity
 
 Pass `id: \Self.selectedFilter` or a key path to a computed composite `Equatable` ID to the macro. Only that projection
 is observed; factory construction runs untracked, including producer-internal reads. Equal IDs
-renew dependencies without replacing sinks, retries, connections, or running requests. Changed IDs
+renew dependencies without replacing retries, connections, or running requests. Changed IDs
 reject obsolete callbacks and rebuild on the main actor. The same data survives. Sources declared
 with `stream:` retain successful content. Rebinding never invokes a `.perform` action.
 Sources declared with `producer:` seed from the new producer and then request its initial load.
@@ -189,7 +188,7 @@ preceding failure, success or empty state. With `.perform`, an active refresh ca
 iteration. A previously emitted result keeps its phase.
 
 Reload can reconnect a completed sequence. Cancelling an awaited `.resubscribe` request immediately
-invalidates its retained sinks. If `next()` takes time to stop, the caller waits for it to
+stops delivery from that subscription. If `next()` takes time to stop, the caller waits for it to
 return and Ensemble discards the late result before calling the adapter. Identity tracking
 remains active for future changes.
 Cancelling a `.perform` action or an awaited loadable request leaves its model-owned subscription

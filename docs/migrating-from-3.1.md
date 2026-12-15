@@ -7,9 +7,9 @@ in views that still compile.
 | Removed in 4.0 | Migration |
 | --- | --- |
 | `AsyncContentLoadingPolicy`, `AsyncContentFailurePolicy`, `AsyncContentFailureFallbackPolicy` and four initializers | Use [`placeholder:` and `retaining:`](presentation-policies.md#migrate-existing-calls). Update wrappers that expose these types too. |
-| `@ViewDataSource(make:)` with or without `id:` | Rename `make:` to `stream:`. Choose a [refresh policy](#update-source-declarations). Keep `initial:` and any custom `receive:` adapter. |
+| `@ViewDataSource(make:)` with or without `id:` | Rename `make:` to `stream:`. Choose a [refresh policy](#update-source-declarations). Keep `initial:` and convert `receive:` to `map:`. |
 | `ViewDataLoadableSource` and `@ViewDataSource(updates:)` with or without `id:` | Rename `updates:` to `producer:`. Conform to [`ViewDataProducer`](source-backed-data.md#migrate-a-v31-producer) and move custom mapping into the producer. |
-| `ViewDataUpdate` and the corresponding `sink.receive` overload | Use `ViewDataChange`, handle `.snapshot` and forward changes with `sink.apply(change)`. |
+| `ViewDataUpdate` and the corresponding `sink.receive` overload | Return `ViewDataChange` directly. Convert `.result(result)` to `ViewDataChange(result)`. |
 | `.phaseAnimation(_:)`, `latestValueRevision` and `ViewDataLatestValueRevision` | [Configure phase and content animation](#separate-visibility-from-content-updates) on the container. |
 
 The package still requires Swift tools 6.3, iOS 17 or macOS 14. The product is still
@@ -117,18 +117,23 @@ A `producer:` declaration continues to use `viewDataLoad(_:)` without a refresh 
 | A single async request | `ViewData.load(_:)` | Keep it |
 | A Swift `Result` stream | `make:` | Use `stream:` |
 | A plain value stream | `make:` plus an adapter | Use `stream:`. Drop the adapter if it only forwards successes |
-| A custom event stream | `make:` plus `receive:` | Use `stream:` with the adapter. Call `sink.set(value)`, `sink.fail(error)` or `sink.reset()` |
+| A custom event stream | `make:` plus `receive:` | Use `stream:` with `map:`. Return a change or `nil` |
 | A cache, stream and load policy together | `ViewDataLoadableSource` | Return a `ViewDataProducer` from `producer:` |
-| One event containing a snapshot and a refresh error | Two sink calls exposed an intermediate value | Use `sink.replace(value:error:)` or publish `ViewDataChange.snapshot` from a producer |
+| One event containing a snapshot and a refresh error | Two sink calls exposed an intermediate value | Return `.snapshot(value:error:)` |
 
 Both `stream:` and `producer:` handle plain values and Swift results directly. Only producers
-apply `ViewDataChange` automatically. A custom receiver owns the mapping when supplied.
+apply `ViewDataChange` automatically. An explicit mapping overrides these defaults.
 A plain sequence needs no cache or loading methods. No Continuum dependency is involved.
 
-**When migrating a producer**, keep `availability`, `viewDataUpdates()` and `viewDataLoad(_:)`.
-Move any custom `viewDataUpdate(for:)` mapping to `viewDataReceive(_:into:)`. Swift results
-still use `sink.receive(result)`. For a value and an error from the same event, replace
-two consecutive sink calls with one `sink.replace(value:error:)`.
+**When migrating a producer**, keep `viewDataUpdates()` and `viewDataLoad(_:)`.
+Keep `availability` for a synchronous cache or omit it for `.unavailable`.
+Move `viewDataUpdate(for:)` or `viewDataReceive(_:into:)` to `viewDataChange(for:)`.
+
+**When migrating a sink**, return `.set(value)`, `.fail(error)`, `.reset` or
+`ViewDataChange(result)`. Return `nil` to skip an element. Ensemble applies the change
+after the mapping returns, so reads during mapping still see the previous presentation.
+Emit separate source elements for delayed or multiple changes. Use one `.snapshot(value:error:)`
+when the value and error belong together.
 
 Version 3.1 read the cache once. Version 4.0 rechecks the original producer’s cache after
 creating the first iterator, so a reset between first read and connection can clear a stale

@@ -15,7 +15,10 @@ for required edits and behavior changes in calls that still compile.
   view and its retry button.
 - In `@ViewDataSource`, rename `make:` to `stream:` for an async sequence and `updates:` to
   `producer:` for a cache, stream and load action. Both accept an optional `id:` key path.
-  Use `receive:` only with `stream:`.
+- Replaced `ViewDataSink` with a single returned change. Convert `receive:` on streams to
+  `map:` and `viewDataReceive(_:into:)` on producers to `viewDataChange(for:)`.
+  Return `nil` to skip an element. Changes apply after mapping returns. Emit separate
+  elements for delayed or multiple updates.
 - Every stream requires `refresh: .resubscribe`, `.disabled` or `.perform { model, reason in … }`.
   Remove `allowsReload:`. Disabled streams now always subscribe without entering loading.
   They ignore reloads and provide no failure retry. Producers keep their own loading policy.
@@ -24,7 +27,7 @@ for required edits and behavior changes in calls that still compile.
   the connection sends only the reload request. Producers decide whether to share work.
   Remove redundant startup reloads from views already rendering `AsyncContent`.
 - Replaced `ViewDataLoadableSource` with `ViewDataProducer`. Replace `ViewDataUpdate` with
-  `ViewDataChange` and forward it with `sink.apply(_:)`.
+  `ViewDataChange` and convert `.result(result)` to `ViewDataChange(result)`.
   See [migrating a v3.1 producer](docs/source-backed-data.md#migrate-a-v31-producer).
 - Removed `.phaseAnimation(_:)`, `ViewData.latestValueRevision` and `ViewDataLatestValueRevision`.
   Phase animation now follows visible presentation. Ensemble no longer compares payloads.
@@ -37,17 +40,16 @@ for required edits and behavior changes in calls that still compile.
   `AsyncContentSource`, `AsyncContentRetention` or `Ensemble.DebugLogLevel`. Existing
   `Hashable` conformances also work outside the main actor.
 - `@ViewDataSource(stream:refresh:)` accepts streams of plain values alongside Swift `Result`.
-  Custom `receive:` adapters still take precedence.
-- Use `sink.set(value)` and `sink.fail(error)` in adapters and producers.
-  `sink.receive(.success(value))` also works without specifying a failure type.
+  Custom `map:` closures take precedence.
 - `.asyncContentAnimations(phase:content:)` separates presentation changes from updates to
   visible content, including retained rows. Apply it to the enclosing list for native row motion.
   Use `.phaseTransition(_:)` to choose an insertion and removal effect.
 - `ViewData.load(_:)` skips work and leaves presentation untouched when its caller is already
   cancelled. Cancellation from a loading observer also prevents the operation from starting.
 - `ViewDataProducer` accepts streams of values, Swift `Result`, or `ViewDataChange` directly.
-  Implement `viewDataReceive(_:into:)` for custom events. Use `sink.replace(value:error:)`
-  to publish a snapshot and refresh error in one update.
+  Its `availability` defaults to `.unavailable` for producers without a cache.
+- Return `.set(value)`, `.fail(error)` or `.reset` for incremental changes. Return
+  `.snapshot(value:error:)` to publish a value and refresh error in one update.
 - Producers refresh a dormant seed when they connect, including caches cleared before
   subscription. Later reloads consume the stream without reading the seed again.
 - Ignore queued retries after a connection changes.
