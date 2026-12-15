@@ -2,40 +2,57 @@
 
 ## Unreleased
 
-See [Moving from Ensemble 3.1](docs/migrating-from-3.1.md) for changes to existing calls,
-optional migrations and compatibility guidance.
+This branch targets **4.0**. See [Moving from Ensemble 3.1](docs/migrating-from-3.1.md)
+for required edits and behavior changes in calls that still compile.
 
-- `@ViewDataSource(make:)` now accepts streams of plain values and `ViewDataChange` directly,
-  alongside Swift `Result`. Custom `receive:` adapters still take precedence.
+### Breaking changes
+
+- Removed the four `AsyncContent` initializers with loading and failure policies and all three
+  policy types. Use [`placeholder:` and `retaining:`](docs/presentation-policies.md#migrate-existing-calls).
+  Both retention choices keep usable content during refresh.
+- `AsyncContent` defaults to `retaining: .always`, including `unwrapping:` and calls with a
+  failure builder. Pass `retaining: .unlessFailure` to replace cached content with the failure
+  view and its retry button.
+- In `@ViewDataSource`, rename `make:` to `stream:` for an async sequence and `updates:` to
+  `producer:` for a cache, stream and load action. Both accept an optional `id:` key path.
+  Use `receive:` only with `stream:`.
+- Every stream requires `refresh: .resubscribe`, `.disabled` or `.perform { model, reason in … }`.
+  Remove `allowsReload:`. Disabled streams now always subscribe without entering loading.
+  They ignore reloads and provide no failure retry. Producers keep their own loading policy.
+- Replaced `ViewDataLoadableSource` with `ViewDataProducer`. Replace `ViewDataUpdate` with
+  `ViewDataChange` and forward it with `sink.apply(_:)`.
+  See [migrating a v3.1 producer](docs/source-backed-data.md#migrate-a-v31-producer).
+- Removed `.phaseAnimation(_:)`, `ViewData.latestValueRevision` and `ViewDataLatestValueRevision`.
+  Phase animation now follows visible presentation. Ensemble no longer compares payloads.
+  See [migrating existing animations](docs/presentation-policies.md#migrate-existing-animations).
+
+### Features and fixes
+
+- Swift 6 consumers can synthesize equality outside the main actor for models storing
+  `ViewDataAvailability`, `ViewData.Phase.Kind`, `ViewDataLoadRequest`, `ViewDataReloadReason`,
+  `AsyncContentSource`, `AsyncContentRetention` or `Ensemble.DebugLogLevel`. Existing
+  `Hashable` conformances also work outside the main actor.
+- `@ViewDataSource(stream:refresh:)` accepts streams of plain values alongside Swift `Result`.
+  Custom `receive:` adapters still take precedence.
 - Use `sink.set(value)` and `sink.fail(error)` in adapters and producers.
   `sink.receive(.success(value))` also works without specifying a failure type.
 - `.asyncContentAnimations(phase:content:)` separates presentation changes from updates to
   visible content, including retained rows. Apply it to the enclosing list for native row motion.
   Use `.phaseTransition(_:)` to choose an insertion and removal effect.
-- Deprecated `.phaseAnimation(_:)`, `ViewData.latestValueRevision` and `ViewDataLatestValueRevision`.
-  The new phase choice follows visible presentation. The deprecated modifier follows lifecycle
-  changes. See [migrating existing animations](docs/presentation-policies.md#migrate-existing-animations).
 - `ViewData.load(_:)` skips work and leaves presentation untouched when its caller is already
   cancelled. Cancellation from a loading observer also prevents the operation from starting.
-- **Behavior change** — New `AsyncContent` initializers default to `retaining: .always`.
-  A call with just content and failure builders now selects a new initializer and keeps usable
-  content after a failed refresh. Pass `retaining: .unlessFailure` to show the error and retry
-  button instead. Both regular and `unwrapping:` forms accept `placeholder:` for first-load content.
-- Deprecated the four `AsyncContent` initializers that take `loading:` and a failure policy.
-  They keep their v3.1 defaults. See [migrating existing calls](docs/presentation-policies.md#migrate-existing-calls).
 - `ViewDataProducer` accepts streams of values, Swift `Result`, or `ViewDataChange` directly.
   Implement `viewDataReceive(_:into:)` for custom events. Use `sink.replace(value:error:)`
   to publish a snapshot and refresh error in one update.
-- Modern producers refresh a dormant seed when they connect, including caches cleared before
+- Producers refresh a dormant seed when they connect, including caches cleared before
   subscription. Later reloads consume the stream without reading the seed again.
-- Deprecated `ViewDataLoadableSource`, `ViewDataUpdate`, and `ViewDataSink.receive(_:)` for that enum.
-  See [migrating a v3.1 producer](docs/source-backed-data.md#migrate-a-v31-producer).
-- Ignore queued retries after a connection changes. Disabling reload preserves hot and cold startup.
-- Defer value comparisons until the first read of `latestValueRevision`.
-- Repeated `@ViewDataSource` reads reuse the stored data without reevaluating `allowsReload`.
-- The first cold reload after an identity change now shares the pending fetch until its first
-  update, avoiding a second subscription.
-- Hot streams now create their iterator before `refresh:` runs, so streams that subscribe in
+- Ignore queued retries after a connection changes.
+- Repeated `@ViewDataSource` reads reuse the stored data without reevaluating the refresh policy.
+- With `.resubscribe`, the first reload after an identity change can share a pending fetch
+  until its first update, avoiding a second subscription.
+- A `.perform` action can throw to present an error while retaining the last value. Returning
+  without an update leaves the previous outcome, including any failure, in place.
+- Streams now create their iterator before `.perform` runs, so streams that subscribe in
   `makeAsyncIterator()` can receive an immediate refresh.
 - Writing presentation state no longer registers an observation dependency. An earlier
   load cannot settle a newer load started by a presentation observer.

@@ -3,32 +3,33 @@
 Declare a managed source with `@ViewDataSource`. The macro owns the stable data instance, synchronous
 seed, weak-owner callbacks, and a connection that lives with the model after startup. `AsyncContent`
 requests connection automatically; other consumers use `connect()`. An optional `id` key path
-selects when to rebind. This guide describes the v3 development branch.
+selects when to rebind.
 
 ## Declare the source once
 
 | What you have | What to pass to `@ViewDataSource` |
 | --- | --- |
-| A stream of plain values, Swift `Result` or `ViewDataChange` | `make:` returns the stream. |
-| A stream of custom events | `make:` returns the stream and [`receive:`](#adapt-source-specific-updates) applies each event to the sink. |
-| A `ViewDataProducer` that owns its cache, stream, and loading policy | `updates:` returns the producer. |
+| A stream of plain values or Swift `Result` | `stream:` returns the stream. |
+| A stream of custom events | `stream:` returns the stream and [`receive:`](#adapt-source-specific-updates) applies each event to the sink. |
+| A `ViewDataProducer` that owns its cache, stream, and loading policy | `producer:` returns the producer. |
 
-For example, `batches()` can return `AsyncStream<[Entry]>`, `AsyncStream<Result<[Entry], StoreError>>`
-or `AsyncStream<ViewDataChange<[Entry]>>`. All three use the same declaration.
+The following declaration works whether `batches()` returns `AsyncStream<[Entry]>` or
+`AsyncStream<Result<[Entry], StoreError>>`.
 
 ```swift
-@ViewDataSource(make: { (model: Self) in model.repository.batches() })
+@ViewDataSource(stream: { (model: Self) in model.repository.batches() }, refresh: .resubscribe)
 var entries: ViewData<[Entry]>
 ```
 
 Swift selects the [mapping](#handle-updates) using the stream element and the declared
 `ViewData` value type. A plain sequence needs no protocol conformance beyond `AsyncSequence`.
-Use `updates:` when a producer also supplies a cache and a load action.
+Each stream needs a [refresh policy](sources-and-lifecycle.md#reload-sources). Use
+`.resubscribe` for a finite request, `.disabled` for observation alone, or `.perform` to
+refresh an ongoing stream. Use `producer:` when a producer owns its cache and loading.
 
-In v3.1.0 only Swift `Result` streams have a default adapter for `make:`. For plain arrays on
-that version, add `receive: { _, entries, sink in sink.receive(Result<[Entry], Never>.success(entries)) }`.
-
-Any of these declarations can use `id:` to select a new source when an `Equatable` input changes.
+Both forms accept an optional `id:`. Supply a key-path literal to select a new source when an
+observable input changes. The generated getter checks that the identity is `Equatable`.
+Omitting `id:` or passing `nil` keeps the subscription fixed.
 
 ```swift
 @MainActor
@@ -40,8 +41,8 @@ final class EntriesModel {
   @ViewDataSource(
     id: \Self.selectedFilter,
     initial: { $0.repository.cachedAvailability },
-    make: { $0.repository.values(for: $0.selectedFilter) },
-    refresh: { model, _ in await model.repository.reload(for: model.selectedFilter) }
+    stream: { $0.repository.values(for: $0.selectedFilter) },
+    refresh: .perform { model, _ in await model.repository.reload(for: model.selectedFilter) }
   )
   @ObservationIgnored
   var entries: ViewData<[Entry]>
@@ -57,7 +58,7 @@ The declaration is the source configuration. The property must be a `var` explic
 always receive the same instance.
 
 Writing `\Self.selectedFilter` gives Swift the model type for every callback. If you omit `id:`
-or use `\.selectedFilter`, write `(model: Self)` on `initial:`, `make:`, or `updates:`.
+or use `\.selectedFilter`, write `(model: Self)` on `initial:`, `stream:`, or `producer:`.
 Use inline closures and access the model through the supplied parameter. The macro diagnoses
 direct instance `self` and `super` captures. Helpers and returned sequences remain responsible
 for their own captures and cooperative cancellation.
@@ -78,7 +79,7 @@ first property read, before returning the data. Reading creates a dormant bindin
 start the producer. Omit it to start unavailable, or provide a fixed seed with
 `initial: { _ in .available(cachedValue) }`.
 
-For a `make:` declaration, the seed is the only application callback evaluated by a passive
+For a `stream:` declaration, the seed is the only application callback evaluated by a passive
 first read. Keep it cheap by reading an already-held snapshot. A test assertion or derived property
 can be that first reader, so install seed dependencies before accessing the property. See
 [Testing source-backed models](testing.md) and [Dependency context](dependency-context.md).
@@ -93,13 +94,13 @@ its seed through `initial:`.
 
 ## Loadable sources
 
-Use `updates:` when one producer owns its cached value, stream, and loading policy.
+Use `producer:` when one producer owns its cached value, stream, and loading policy.
 The factory returns that producer for Ensemble to keep for the selected identity.
 
 ```swift
 @ViewDataSource(
   id: \Self.cardID,
-  updates: { $0.purchases(for: $0.cardID) }
+  producer: { $0.purchases(for: $0.cardID) }
 )
 @ObservationIgnored
 var purchases: ViewData<[Purchase]>
@@ -148,8 +149,7 @@ cache again and applies it in the same update that starts loading. A cleared cac
 old value. An available optional `nil` stays available.
 
 Later reloads and retries rely on the stream. A change of identity creates a producer at
-connection time and reads its cache once. The deprecated `ViewDataLoadableSource` keeps its
-original one-read behavior. For `make:` sources, `initial:` still runs only on first access.
+connection time and reads its cache once. For `stream:` sources, `initial:` runs only on first access.
 
 Reload returns when the load action returns. Streamed results may arrive afterward.
 
@@ -159,13 +159,15 @@ Reload returns when the load action returns. Streamed results may arrive afterwa
 | --- | --- |
 | `Value` | Present the new value as a success, including an available optional `nil`. |
 | `Result<Value, Failure>` | Present a success or report an error while keeping the previous value. |
-| `ViewDataChange<Value>` | Apply a `.result`, replace availability and error together with `.snapshot`, or clear both with `.reset`. |
 
-These defaults apply to both `make:` and `ViewDataProducer` through `updates:`. If the
-destination itself stores a result, as in `ViewData<Result<Int, StoreError>>`, a matching
-result element is a successful payload, even when that payload contains a failure.
+Both `stream:` and `producer:` use these defaults. If the destination itself stores a result,
+as in `ViewData<Result<Int, StoreError>>`, a matching result element is a successful payload,
+even when that payload contains a failure.
 
-For other events, use [`receive:`](#adapt-source-specific-updates) with `make:` or implement
+Use `producer:` for automatic handling of `ViewDataChange<Value>`. A producer can publish a
+`.result`, replace availability and error together with `.snapshot`, or clear both with `.reset`.
+
+For other events, use [`receive:`](#adapt-source-specific-updates) with `stream:` or implement
 `viewDataReceive(_:into:)` on the producer. For example, a failed refresh can
 deliver updated purchases and an error together. One call publishes both without an intermediate
 success.
@@ -184,15 +186,14 @@ independent changes. Each call publishes separately. Obsolete sinks ignore furth
 
 ### Migrate a v3.1 producer
 
-1. Change `ViewDataLoadableSource` to `ViewDataProducer`. Keep the same `updates:` declaration.
+1. Change `ViewDataLoadableSource` to `ViewDataProducer`. Rename `updates:` to `producer:`.
 2. Remove `viewDataUpdate(for:)`. For a custom mapping, move its logic into
    `viewDataReceive(_:into:)`. If you already implement that receiver, keep it.
 3. For a `ViewDataUpdate` stream, switch to `ViewDataChange`. Existing `.result` and `.reset`
    emissions carry over. Handle `.snapshot` in exhaustive switches and use `sink.apply(change)`
-   to forward a change. The deprecated enum still has its two original cases.
-
-Remove any deprecated `receive:` argument on `updates:` declarations. Ensemble ignores it.
-The `receive:` adapter for `make:` declarations still works.
+   to forward a change.
+4. Remove `receive:` when migrating an `updates:` declaration. Version 3.1 ignored this
+   argument and 4.0 rejects it. Stream adapters still use `receive:`.
 
 ### Adapt Continuum
 
@@ -234,7 +235,7 @@ Return the wrapper from the model. Include the partition key in `id` when the se
 can change.
 
 ```swift
-@ViewDataSource(updates: { (model: Self) in ContinuumProducer(source: model.entries) })
+@ViewDataSource(producer: { (model: Self) in ContinuumProducer(source: model.entries) })
 @ObservationIgnored
 var data: ViewData<[Entry]>
 ```
@@ -264,14 +265,14 @@ including conditional branches. A changed identity rejects obsolete callbacks an
 replacement connection on the main actor. Identity is checked before accepting subsequent results,
 sinks, retries, or reloads. Several synchronous changes can coalesce into one replacement.
 
-`make` runs untracked, including synchronous reads and nested observation inside third-party
+`stream` runs untracked, including synchronous reads and nested observation inside third-party
 producers. Reads in `initial`, `refresh`, `receive`, `viewDataReceive`, and
-asynchronous iteration do not become connection dependencies either. With no `id`, there is no automatic rebinding. Cold reloads and
-retries invoke the latest factory; hot ones refresh the existing subscription, reconnecting if it
-has completed.
+asynchronous iteration do not become connection dependencies either. With no `id`, there is no
+automatic rebinding. A `.resubscribe` reload uses the latest factory. A `.perform` action
+uses the existing subscription, reconnecting if it has completed.
 
-The same `ViewData` survives rebinding. A `make:` source also retains its latest successful value.
-Hot sources only subscribe on rebinding. Cold producers may start work when subscribed.
+The same `ViewData` survives rebinding. A `stream:` source also retains its latest successful value.
+On rebind, `.perform` and `.disabled` only subscribe. A `.resubscribe` stream starts loading.
 A completed or failed sequence can rebind while its model remains alive.
 
 Use a pure value identity containing every input that defines the subscription. For multiple inputs,
@@ -302,7 +303,7 @@ a completed sequence.
 
 ## Change domain identity deliberately
 
-Rebinding a `make:` source preserves success. Clear presentation before switching accounts when
+Rebinding a `stream:` source preserves success. Clear presentation before switching accounts when
 old content is no longer appropriate.
 
 ```swift
@@ -319,13 +320,14 @@ publish model mutations from a view's `body`.
 
 ## Adapt source-specific updates
 
-Add `receive:` to `make:` when you want to transform, filter or interpret the stream.
+Add `receive:` to `stream:` when you want to transform, filter or interpret the stream.
 An explicit adapter takes over the entire mapping. For example, a custom event can update
 the list, report a recoverable failure or invalidate the displayed data.
 
 ```swift
 @ViewDataSource(
-  make: { (model: Self) in model.repository.events() },
+  stream: { (model: Self) in model.repository.events() },
+  refresh: .disabled,
   receive: { _, event, sink in
     switch event {
     case .updated(let entries): sink.set(entries)
@@ -342,13 +344,17 @@ Use `sink.receive(result)` to forward a Swift result and `sink.apply(change)` fo
 `ViewDataChange`. When a single event carries new data and an error, publish both in one
 `sink.replace(value:error:)` call. Calling `set` followed by `fail` would publish two updates.
 
+Swift can infer the destination type from `sink.set(entries)`. If the adapter only calls
+`fail` or `reset`, type the sink explicitly. For example, a stream of invalidations can clear
+an existing list with `receive: { (_, _, sink: ViewDataSink<[Entry]>) in sink.reset() }`.
+
 Custom events can also update the owning model. Here the model is `@Observable` and the
 stream stays open across refreshes.
 
 ```swift
 @ViewDataSource(
-  make: { (model: Self) in model.displayUser.updates() },
-  refresh: { model, _ in await model.displayUser.reload() },
+  stream: { (model: Self) in model.displayUser.updates() },
+  refresh: .perform { model, _ in await model.displayUser.reload() },
   receive: { model, update, sink in
     switch update {
     case .result(let result):
@@ -368,7 +374,7 @@ Use `_` for unused parameters. Callbacks are skipped after owner release, and a 
 leaves presentation unchanged. Retaining a sink or retry does not let obsolete work update a new
 connection. An iteration error enters failure; a failure element can recover through later results.
 
-Use `allowsReload: false` on a `make:` declaration to disable programmatic reload and
+Use `refresh: .disabled` on a `stream:` declaration to disable programmatic reload and
 failure retry. Connection and identity-driven rebinding still work.
 
 ## Connect without rendering
@@ -402,15 +408,15 @@ func start() {
 
 `data.connect()` is synchronous and idempotent. Startup is scheduled
 outside the current call stack; returning does not mean data has arrived or an arbitrary producer
-is ready. Connection starts cold and loadable work. Hot sources only subscribe. `reload()` ensures
-connection itself when a request is needed before rendering.
+is ready. Connection starts work for producers and `.resubscribe` streams. Other stream policies
+only subscribe. If reload is enabled, `reload()` can start the connection before rendering.
 
 Once connected, the source lives with the model. No consumer leases or view disappearance hooks
 are needed. Repeated reads or connection requests do not restart a completed sequence.
 
 Use `.onChange(of: data.latestValue)` for view-local reactions to `Equatable` state changes.
 It does not connect the source and may coalesce updates. For per-element handling, use the
-producer's `viewDataReceive(_:into:)` with `updates:`, or the `receive:` adapter with `make:`.
+producer's `viewDataReceive(_:into:)` with `producer:`, or the `receive:` adapter with `stream:`.
 
 ## Migrate from v2
 
@@ -418,16 +424,15 @@ producer's `viewDataReceive(_:into:)` with `updates:`, or the `receive:` adapter
   the context property and the tasks that installed those registrations.
 - Move source-backed seeds into `initial: { owner in ... }`. For unmanaged data, replace
   `ViewData(value)` with `ViewData(.available(value))`; use `.unavailable` or `ViewData()` for empty state.
-- Project observable selection inputs through `id`; keep source construction in untracked `make`.
+- Project observable selection inputs through `id`; keep source construction in untracked `stream`.
 - Let `AsyncContent` request connection automatically, or use synchronous `connect()` from startup
   for updates needed before rendering. The owning model controls teardown; there is no context-level
   `cancel` or `cancelAll` registration API.
 - Replace `await context.load(operation, to: data)` with `await data.load(operation)` and
   `context.reload(data)` with `await data.reload()`. Use `await Ensemble.reload(...)` for independent
   concurrent screen requests.
-- Map `.resubscribe` to an omitted `refresh` argument, `.refresh(action)` to an owner-aware
-  `refresh: { owner, _ in await owner.reload() }`, and `.disabled` to `allowsReload: false` on the macro.
-  Hot refresh closures should await the producer's actual work.
+- Pass `refresh: .resubscribe` or `refresh: .disabled` explicitly. Replace `.refresh(action)`
+  with `refresh: .perform { owner, _ in await owner.reload() }` and await the actual work.
 - Replace `transitionAnimation:` on `AsyncContent` with `.asyncContentAnimations(phase:)` on
   the enclosing list or the instance. Add `content:` for changes within visible content.
   See [animation patterns](presentation-policies.md#own-animation-at-the-right-boundary).

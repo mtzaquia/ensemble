@@ -10,9 +10,11 @@ Run `swift test --filter EnsembleConsumerTests` to exercise the [consumer target
 It imports `Ensemble` normally and uses Swift 6's default isolation with explicit main-actor
 annotations. It also runs as part of `swift test`.
 
-Keep [Version31.swift](../Tests/EnsembleConsumerTests/Version31.swift) compatible with the
-3.1.0 tag. The package suite compiles those calls against the checkout. The current tests
-cover source inference, producer requests, cancellation and SwiftUI failure rendering.
+The tests cover source inference, producer requests, cancellation and SwiftUI failure rendering.
+The [isolation test](../Tests/EnsembleConsumerTests/IsolationTests.swift) also compiles
+nonisolated models with synthesized equality and hashing. Run the test target when changing
+public conformances. Swift can report isolation errors during code generation even when
+type checking succeeds.
 The SwiftUI examples also check initializer and modifier availability at compile time.
 Use the [sample app](../SampleApp/README.md) to inspect native list motion.
 
@@ -33,7 +35,7 @@ data.reset()
 #expect(data.phase.kind == .empty)
 ```
 
-For a `make:` source, `initial:` runs synchronously once on the first property read. Set up
+For a `stream:` source, `initial:` runs synchronously once on the first property read. Set up
 its cache snapshot and dependency overrides before that read, including reads inside assertions
 or derived properties.
 The seed is not reevaluated after reset or connection. If it creates dependencies dynamically,
@@ -42,7 +44,7 @@ follow the [dependency-context guide](dependency-context.md).
 ## Connect a source harness
 
 Use a fresh, deterministic sequence for every factory call. This complete finite-source example
-shows passive assertions, explicit startup, and awaiting the initial cold request:
+shows passive assertions, explicit startup, and awaiting the initial request with `.resubscribe`.
 
 ```swift
 import Ensemble
@@ -54,7 +56,8 @@ private final class EntriesHarness {
 
   @ViewDataSource(
     initial: { _ in .available([1]) },
-    make: { (model: Self) in model.values() }
+    stream: { (model: Self) in model.values() },
+    refresh: .resubscribe
   )
   var entries: ViewData<[Int]>
 
@@ -82,14 +85,14 @@ func sourceStartsWhenRequested() async {
   model.start()
   #expect(model.subscriptions == 0) // Startup is scheduled, not inline.
 
-  // A first cold reload joins the pending initial request and awaits its completion.
+  // The first reload joins the pending initial request and awaits its completion.
   await model.entries.reload()
   #expect(model.subscriptions == 1)
   #expect(model.entries.latestValue == .available([2]))
 }
 ```
 
-Calling `reload()` before startup also connects the source. Direct and batch reloads have the same
+When refresh is enabled, calling `reload()` before startup also connects the source. Direct and batch reloads have the same
 behavior. `Ensemble.reload(...)` runs independent requests concurrently.
 
 ## Synchronize ongoing streams with the fixture
@@ -99,10 +102,14 @@ before asserting. A continuation or an acknowledgement from `receive` can signal
 applied an outcome. Use bounded waits so a missed connection fails the test instead of hanging.
 Avoid sleeps and assumptions about how many executor turns an update needs.
 
-Returning from synchronous `connect()` does not mean the producer is ready. A hot `reload()` awaits
-its refresh action, but streamed outcomes can be processed afterward. Await the fixture's update
+Returning from synchronous `connect()` does not mean the producer is ready. With `.perform`, `reload()` awaits
+the action, but streamed outcomes can be processed afterward. Await the fixture's update
 acknowledgement when asserting presentation after that action. Do not await completion of an endless
-sequence; give it a refresh action when testing requests.
+sequence. Give it a `.perform` action when testing requests.
+
+For a throwing refresh, check the failure and retained value after `reload()` returns.
+Retry without emitting and check that the failure remains. Then emit a success and check
+recovery. For `.disabled`, call `connect()` to subscribe and verify that `reload()` starts no work.
 
 Keep the owning model alive throughout a source test. Retaining only its `ViewData` does not retain
 the source's lifetime. To test teardown, release the model deliberately and verify that retained
@@ -137,8 +144,8 @@ actor. When several inputs form one update, change them in one synchronous opera
 `await`, reload, or reentrant callback can observe a partially updated model.
 
 Check that an unequal ID selects the new producer and rejects old sinks, while an equal ID preserves
-the subscription, pending work, and retry. A `make:` declaration retains success on rebinding.
-An `updates:` declaration replaces it with the new producer's availability.
+the subscription, pending work, and retry. A `stream:` declaration retains success on rebinding.
+A `producer:` declaration replaces it with the new producer's availability.
 
 Use hosted SwiftUI or sample UI tests for automatic `AsyncContent` startup, conditional rendering,
 retained rows, transactions, and animation behavior. Constructing an `AsyncContent` value alone does

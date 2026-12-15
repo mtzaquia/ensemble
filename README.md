@@ -19,7 +19,7 @@ One-shot operations use `await entries.load(...)` on ordinary `ViewData`.
 - Distinguish not-yet-loaded, loaded-but-empty, and reset observable state.
 - Keep useful data visible while a refresh is loading or fails.
 - Recover after a failure without terminating the stream.
-- Reload cold sources by resubscribing or signal hot producers through a refresh action.
+- Choose how each stream refreshes, including observation without reload or retry.
 - Animate presentation changes independently of updates to visible content.
 
 ```swift
@@ -32,26 +32,24 @@ AsyncContent(viewModel.entries) { entries, _ in
 
 ## Install
 
-Ensemble requires Swift 6.3 and supports iOS 17+ and macOS 14+. It is available through Swift
-Package Manager.
+This checkout targets **Ensemble 4.0 (unreleased)**. It requires Swift 6.3 and supports
+iOS 17+ and macOS 14+. To try it from a sibling Swift package, use a local dependency.
 
 ```swift
 dependencies: [
-  .package(url: "https://github.com/mtzaquia/ensemble.git", from: "3.1.0"),
+  .package(path: "../Ensemble"),
 ]
 ```
 
-Add the `Ensemble` product to the app target, then `import Ensemble` where it is used. Source
-properties use the `EnsembleMacros` compiler plugin; approve Xcode's macro trust prompt. Configure
-macro trust in unattended build environments before building the app.
+Add the `Ensemble` product to the app target and `import Ensemble`. Source properties use
+the `EnsembleMacros` compiler plugin. Approve Xcode’s macro trust prompt and configure
+macro trust for unattended builds.
 
-The five-minute example works with v3.1.0 and this checkout. Check the version in
-`Package.resolved` before using the other examples. The [v3.1.0 guides](https://github.com/mtzaquia/ensemble/tree/v3.1.0/docs)
-cover that release. This branch adds plain value streams, `ViewDataProducer`, new sink operations, `placeholder:`,
-`retaining:`, `.phaseTransition(_:)` and `.asyncContentAnimations(phase:content:)`.
-**A call with just content and failure builders now keeps usable content
-after a failed refresh.** See [Moving from Ensemble 3.1](docs/migrating-from-3.1.md)
-for the behavior changes and how to keep the previous presentation.
+For the published 3.1 release, use the [v3.1.0 installation instructions and guides](https://github.com/mtzaquia/ensemble/tree/v3.1.0#readme).
+In 4.0, rename `make:` to `stream:`, choose a `refresh:` policy and rename `updates:` to `producer:`.
+Check [Moving from Ensemble 3.1](docs/migrating-from-3.1.md) for removed APIs
+and changes to calls that still compile. **A failure builder now stays hidden after a failed
+refresh when usable content remains.**
 
 ## Five-minute start
 
@@ -87,7 +85,8 @@ final class EntriesViewModel {
 
   @ViewDataSource(
     initial: { (model: Self) in .available(model.useCase.cachedEntries) },
-    make: { model in model.useCase.values() }
+    stream: { model in model.useCase.values() },
+    refresh: .resubscribe
   )
   var entries: ViewData<[Entry]>
 
@@ -127,12 +126,20 @@ struct EntriesView: View {
 | What your app already has | Where to start |
 | --- | --- |
 | One async operation | Keep a `ViewData<Value>()` and [call `await data.load { try await fetch() }`](docs/sources-and-lifecycle.md#load-one-value). |
-| A stream of values, Swift `Result` or `ViewDataChange` | Return a fresh subscription from [`make:`](docs/source-backed-data.md#declare-the-source-once). |
+| A stream of values or Swift `Result` | Return a fresh subscription from [`stream:`](docs/source-backed-data.md#declare-the-source-once). |
 | A stream of custom events | Add [`receive:`](docs/source-backed-data.md#adapt-source-specific-updates) and call `sink.set(value)`, `sink.fail(error)` or `sink.reset()`. |
-| An object that manages a cache, subscriptions and loading | Return a [`ViewDataProducer`](docs/source-backed-data.md#loadable-sources) from `updates:`. |
+| An object that manages a cache, subscriptions and loading | Return a [`ViewDataProducer`](docs/source-backed-data.md#loadable-sources) from `producer:`. |
 
-With `make:`, reload can resubscribe to a finite stream and wait for completion. For an ongoing
-stream, add `refresh:` to request work through the existing subscription and await that action.
+Every `stream:` declaration requires a [refresh policy](docs/sources-and-lifecycle.md#reload-sources).
+
+| Choose | When |
+| --- | --- |
+| `refresh: .resubscribe` | A fresh subscription starts a finite request. |
+| `refresh: .disabled` | You only observe updates. Reload does nothing and retry is unavailable. |
+| `refresh: .perform { model, reason in try await model.refresh(reason) }` | You observe updates and have a separate refresh action. |
+
+With `.perform`, the stream supplies values. Throwing reports a refresh failure while keeping
+the last value. Returning without an update leaves any previous failure visible.
 
 The [loadable sources guide](docs/source-backed-data.md#loadable-sources) covers cache changes,
 refresh failures, migration from v3.1.0, and an optional Continuum adapter.
@@ -151,7 +158,7 @@ func start() {
 ```
 
 `data.connect()` is synchronous and idempotent. It schedules startup outside the current call stack.
-Hot sources only subscribe on connection. Once connected, all consumers share
+`.disabled` and `.perform` only subscribe on connection. Once connected, all consumers share
 the connection until the model is released.
 Macro callbacks receive the weakly held model. In `@Observable` models, put
 `@ObservationIgnored` after `@ViewDataSource`.
@@ -176,30 +183,30 @@ infer the model type in the callbacks.
 ```swift
 @ViewDataSource(
   id: \Self.filter,
-  make: { $0.repository.values(for: $0.filter) }
+  stream: { $0.repository.values(for: $0.filter) },
+  refresh: .resubscribe
 )
 @ObservationIgnored
 var entries: ViewData<[Entry]>
 ```
 
 Only the `id` projection is observed. An unequal identity rebuilds the connection; equal identities
-preserve it, including its sinks and retry. `make` runs untracked, including producer internals.
+preserve it, including its sinks and retry. `stream` runs untracked, including producer internals.
 Without `id`, source changes do not trigger automatic rebinding. Reload and retry keep their
-configured hot or cold behavior. Use a computed `Equatable` identity for multiple inputs,
+configured refresh policy. Use a computed `Equatable` identity for multiple inputs,
 including mutable producer identity.
-With `make:`, rebinding keeps successful content. Use `reset()` before changing an account when
-the previous value should be discarded. With `updates:`, the new producer supplies its own seed.
+With `stream:`, rebinding keeps successful content. Use `reset()` before changing an account when
+the previous value should be discarded. With `producer:`, the new producer supplies its own seed.
 See [Source-backed data and v3 migration](docs/source-backed-data.md).
 
 ## Present and animate content
 
-The new `AsyncContent` initializers default to `retaining: .always`. Pass
+The `AsyncContent` initializers default to `retaining: .always`. Pass
 `retaining: .unlessFailure` to replace usable content with the failure view on a failed refresh.
-Deprecated policy initializers keep their v3.1 defaults.
 
 Pass `placeholder:` for skeletons and redact only `source == .placeholder`.
 Successful empty collections and successful optional `nil` remain distinct from unavailable data.
-On the development branch, apply `.asyncContentAnimations(phase: .default, content: .default)`
+Apply `.asyncContentAnimations(phase: .default, content: .default)`
 to a `List` to animate both section visibility and row updates. Omit either choice to leave
 it to the caller. Outside lists, `.phaseTransition(.opacity)` gives the incoming and outgoing
 views a fade. See [animation patterns and migration](docs/presentation-policies.md#own-animation-at-the-right-boundary).

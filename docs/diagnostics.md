@@ -50,13 +50,13 @@ Connection starts explain their cause:
 | `connect` | An explicit `connect()` requested startup |
 | `reload` | Reload requested work before the source had connected |
 | `identityChanged` | The projected ID compared unequal to the previous value |
-| `coldReload` | A cold request replaced its previous subscription |
-| `completedSource` | A hot or loadable source resubscribed after its sequence completed |
+| `coldReload` | A `.resubscribe` request replaced its previous subscription |
+| `completedSource` | A `.perform` stream or producer resubscribed after its sequence completed |
 
-A reload request records `trigger=reload` or `trigger=retry`. Its generation is the connection
+A `.perform` action appears as `reload=refresh`. A reload request records `trigger=reload` or `trigger=retry`. Its generation is the connection
 present at the request; a following replacement starts a new generation. Replacement cancellation
 uses `reason=replaced`, while model teardown uses `reason=ownerReleased`. Cancelling an awaited
-cold request is logged separately from releasing its owner.
+`.resubscribe` request is logged separately from releasing its owner.
 
 For example, the same destination might produce:
 
@@ -70,7 +70,7 @@ For example, the same destination might produce:
 ```
 
 An equal identity renews dependency tracking without restarting its connection. In trace mode,
-`reason=identityEqual` makes that decision visible. Cold and loadable sources report
+`reason=identityEqual` makes that decision visible. `.resubscribe` streams and producers report
 `joined initial load` when a reload shares the initial request.
 
 ## Diagnose data that stays seeded

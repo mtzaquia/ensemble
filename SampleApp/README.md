@@ -7,9 +7,8 @@ it demonstrates.
 All stream-backed models declare their sources with `@ViewDataSource`. Property reads are passive;
 `AsyncContent` requests a connection for the model’s lifetime. Other consumers use `connect()`. Models reload
 directly through their data properties. One-shot examples use
-`await entries.load(...)`. Reload is async:
-Screen replacement's pull-to-refresh awaits the new cold request, and custom async refresh actions
-can await producer work directly.
+`await entries.load(...)`. Screen replacement uses `refresh: .resubscribe` to await a new
+finite request. Cached refresh uses `refresh: .perform` to await work while observing updates.
 
 ## Run a scenario
 
@@ -60,7 +59,7 @@ See [Source-backed data](../docs/source-backed-data.md) for policies, lifecycle,
 ## Loadable sources
 
 Select **Loadable sources** or launch with `--scenario=loadable-sources`. The model declares
-`@ViewDataSource(id:updates:)` and returns a local `ViewDataProducer` with a cached snapshot.
+`@ViewDataSource(id:producer:)` and returns a local `ViewDataProducer` with a cached snapshot.
 Its stream emits `Result<[SampleEntry], SampleFailure>` directly.
 
 1. The snapshot row reads the personal cache while the producer is dormant.
@@ -98,7 +97,7 @@ Launch `UI_TESTING --scenario=independent-sections`. This screen declares passiv
 and calls `await Ensemble.reload(reason, activity, account, tip)`. Startup passes `.automatic`.
 Pull-to-refresh and the **Reload every section** button pass `.userInitiated`.
 Activity streams plain arrays. Account and Tip stream Swift `Result` values so they can
-report failures and recover. All three declarations use `make:` without an adapter.
+report failures and recover. All three declarations use `stream:` without an adapter.
 
 1. Cached account rows are ready on the first paint.
 2. The initial batch requests all three sections concurrently. Activity succeeds while account and

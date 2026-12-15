@@ -9,8 +9,8 @@ data without subscription tasks, observation modifiers, or consumer leases.
 ```swift
 @ViewDataSource(
   initial: { (model: Self) in model.useCase.cachedAvailability },
-  make: { model in model.useCase.values() },
-  refresh: { model, _ in await model.useCase.reload() }
+  stream: { model in model.useCase.values() },
+  refresh: .perform { model, _ in await model.useCase.reload() }
 )
 @ObservationIgnored
 var entries: ViewData<[Entry]>
@@ -24,8 +24,8 @@ its producer. Every later read returns the same data.
 A badge can read `model.entries.latestValue` directly without starting work. For badges or conditions
 that prevent `AsyncContent` from being constructed, call `connect()` on each needed `ViewData`
 from model startup. This schedules startup outside the current call stack. Repeated calls share
-one connection without awaiting initial data or invoking hot refresh. `reload()` ensures startup
-itself before requesting work.
+one connection without awaiting initial data or invoking a `.perform` action. A reload can also
+start the connection unless refresh is disabled.
 
 Connect explicitly for any source that needs updates before its `AsyncContent` renders, including
 nested sections starting alongside a parent and tests without a view. See the
@@ -54,45 +54,52 @@ replace the empty state. Successful empty collections and optional `nil` count a
 
 ## Reload sources
 
-Call `await data.reload()` to request data for the current identity. Ensemble connects if
-needed and shares startup work when possible. What you await depends on the declaration.
+Call `await data.reload()` to request data for the current identity. Every `stream:` declaration
+requires a `refresh:` policy. A `producer:` declaration delegates loading to the producer.
 
 | Declaration | On connection or identity change | What `reload()` waits for |
 | --- | --- | --- |
-| `make:` | Start the sequence. | Sequence completion. The first reload can join startup before the first update. Later reloads replace the sequence. |
-| `make:` with `refresh:` | Subscribe without requesting work. | The refresh action, called with `.automatic`. |
-| `updates:` | Subscribe and request `.initial`. | The initial request if pending, otherwise a new `.reload(.automatic)` on the same producer. |
+| `refresh: .resubscribe` | Subscribe and enter loading. | Sequence completion. The first reload can join startup before the first update. Later reloads replace the sequence. |
+| `refresh: .disabled` | Subscribe passively. | Nothing. Reload never starts a connection and retry is unavailable. |
+| `refresh: .perform { … }` | Subscribe passively. | The refresh action, called with `.automatic`. |
+| `producer:` | Subscribe and request `.initial`. | The initial request if pending, otherwise a new `.reload(.automatic)` on the same producer. |
 
 A refresh or producer action may return before the stream delivers its outcome. Observe
 `phase` and `latestValue` for presentation. Reloading keeps the last success available.
 An identity change for a [producer](source-backed-data.md#loadable-sources) replaces it
 with the new producer's cache.
 
-For ongoing streams, supply `refresh:` and await the actual work inside it. Ensemble creates
-the iterator before calling `refresh:` or `viewDataLoad(_:)`. Register for updates in the
+For ongoing streams with a separate refresh action, await the actual work inside `.perform`.
+Ensemble creates the iterator before calling the action or `viewDataLoad(_:)`. Register for updates in the
 factory or in `makeAsyncIterator()`. If registration happens in `next()` or asynchronously,
 buffer or replay updates until the subscription is ready.
 
-If the action returns while the data is still loading, Ensemble restores the preceding
-failure, retained success, or empty state. A completed stream resubscribes before a new refresh.
+The stream decides when a failure clears. If `.perform` returns without an update, Ensemble
+restores the preceding failure, success or empty state. A retry can therefore finish before a
+new value arrives. Throwing reports a failure and retains the last successful value.
+Cancellation, including `CancellationError`, restores the preceding state.
+
+A stream update, reset, identity change or newer request supersedes the pending refresh.
+Finishing that action cannot overwrite the new state. If iteration ends during the action,
+Ensemble still awaits the action and can present its error. A later refresh resubscribes first.
 
 ### Reload reasons
 
 Use `reload(.userInitiated)` for a gesture. Retry sends the same reason. Use
 `reload(.automatic)` when the app wants to request a refresh even during producer startup.
 
-For `updates:`, passing either reason explicitly sends `.reload(reason)`. On first connection
+For `producer:`, passing either reason explicitly sends `.reload(reason)`. On first connection
 it replaces the initial request. If `.initial` is already running, the producer decides how
 to handle overlap. Use `reload()` to join that initial request.
 
-A `refresh:` closure receives the reason directly. Use `{ model, _ in … }` when both
-reasons use the same policy. Cold sequences have no reason parameter and follow the
+A `.perform` closure receives the reason directly. Use `{ model, _ in … }` when both
+reasons use the same policy. `.resubscribe` streams have no reason parameter and follow the
 same subscription rules for all three calls.
 
 ```swift
 @ViewDataSource(
-  make: { (model: Self) in model.useCase.updates() },
-  refresh: { model, reason in await model.useCase.refresh(reason) }
+  stream: { (model: Self) in model.useCase.updates() },
+  refresh: .perform { model, reason in try await model.useCase.refresh(reason) }
 )
 @ObservationIgnored
 var entries: ViewData<[Entry]>
@@ -109,19 +116,19 @@ Sources can hold different value types. Each distinct source follows the same ru
 individual call. The batch runs requests concurrently and waits for every action. A failure
 stays local to its source. Streamed outcomes can arrive after the batch returns.
 
-Caller cancellation propagates to outstanding actions and cold requests. Unmanaged data,
+Caller cancellation propagates to outstanding actions and `.resubscribe` requests. Unmanaged data,
 reload-disabled sources, an empty batch, and already-cancelled calls perform no reload work.
 `AsyncContent` and `connect()` still connect reload-disabled sources normally.
 
 ### Overlapping requests
 
-Hot and loadable sources can run multiple reload requests. Their producer decides how to handle
-overlap. A cold reload after the initial request has been joined cancels and replaces the earlier
+A `.perform` action or producer can handle multiple requests concurrently. The data layer
+decides how to handle overlap. With `.resubscribe`, reloading after joining startup replaces the earlier
 request. Awaiting that earlier request can finish while the newer request continues.
 
 ## Adapt source-specific updates
 
-Use the `make:` macro's `receive` adapter to translate application-defined update types.
+Use the `stream:` macro's `receive` adapter to translate application-defined update types.
 
 ```swift
 enum EntriesUpdate {
@@ -130,8 +137,8 @@ enum EntriesUpdate {
 }
 
 @ViewDataSource(
-  make: { (model: Self) in model.useCase.updates() },
-  refresh: { model, _ in await model.useCase.reload() },
+  stream: { (model: Self) in model.useCase.updates() },
+  refresh: .perform { model, _ in await model.useCase.reload() },
   receive: { _, update, sink in
     switch update {
     case .result(let result): sink.receive(result)
@@ -149,9 +156,8 @@ clears presentation without stopping the source. A later source result can recov
 
 Adapters receive the owner, element, and sink. Use `_` for an unused owner. Sink changes apply
 synchronously, and reads made by the adapter do not become source-selection dependencies.
-Set `allowsReload: false` on a `make:` declaration to suppress programmatic reload and failure retry.
-On connection and automatic rebinding, a source with `refresh:` still subscribes without entering
-loading or calling the action. A source without `refresh:` still starts its cold load.
+The same adapter works with any refresh policy. With `.disabled`, the adapter still receives
+updates on connection and after identity changes.
 
 ## Track connection identity
 
@@ -159,8 +165,8 @@ Pass `id: \Self.selectedFilter` or a key path to a computed composite `Equatable
 is observed; factory construction runs untracked, including producer-internal reads. Equal IDs
 renew dependencies without replacing sinks, retries, connections, or running requests. Changed IDs
 reject obsolete callbacks and rebuild on the main actor. The same data survives. Sources declared
-with `make:` retain successful content, and hot sources reconnect without invoking refresh.
-Sources declared with `updates:` seed from the new producer and then request its initial load.
+with `stream:` retain successful content. Rebinding never invokes a `.perform` action.
+Sources declared with `producer:` seed from the new producer and then request its initial load.
 Omit `id` for a fixed connection.
 
 Dependency tracking is renewed after notifications, including conditional branches. Completed
@@ -168,7 +174,7 @@ sequences still track identity changes while their model lives. Unconnected decl
 connecting selects the current identity. Owner teardown disarms pending callbacks and prevents
 further connections.
 
-For a `make:` source, use `reset()` before changing a domain identity when the old value is
+For a `stream:` source, use `reset()` before changing a domain identity when the old value is
 no longer appropriate. Its `initial:` seed runs only on first access. See
 [Source-backed data](source-backed-data.md#rebind-through-connection-identity).
 
@@ -176,14 +182,15 @@ no longer appropriate. Its `initial:` seed runs only on first access. See
 
 A failure element enters failure without ending the subscription, so a later success can recover
 it. A thrown iteration error enters failure and completes the subscription. Producer cancellation
-is not presented as a failure. Empty completion or cancellation settles loading to its preceding
-failure, retained success, or empty state. A previously emitted result keeps its phase.
+does not present a failure. With `.resubscribe`, empty completion or cancellation restores the
+preceding failure, success or empty state. With `.perform`, an active refresh can outlive
+iteration. A previously emitted result keeps its phase.
 
-Reload can reconnect a completed sequence. Cancelling an awaited cold reload immediately
+Reload can reconnect a completed sequence. Cancelling an awaited `.resubscribe` request immediately
 invalidates its retained sinks. If `next()` takes time to stop, the caller waits for it to
 return and Ensemble discards the late result before calling the adapter. Identity tracking
 remains active for future changes.
-Cancelling a hot refresh or an awaited loadable request leaves its model-owned subscription
+Cancelling a `.perform` action or an awaited loadable request leaves its model-owned subscription
 intact. Owner teardown removes retry and settles only that connection's loading transition.
 Connection revisions reject obsolete updates without settling a newer one-shot load or replacement
 request.

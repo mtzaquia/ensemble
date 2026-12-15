@@ -8,7 +8,7 @@ no observation task or modifier is needed.
 
 This example uses an `AsyncSequence` of `Result` values. A failure element can be followed by a
 success. An error thrown by iteration ends that subscription and enters failure.
-The same declaration works with streams of plain values or `ViewDataChange` on this branch.
+The same declaration works with streams of plain values.
 For a single request, [load one value](#load-one-value). For custom events or an existing
 producer, [choose a source declaration](source-backed-data.md#declare-the-source-once).
 
@@ -21,7 +21,8 @@ final class EntriesViewModel {
 
   @ViewDataSource(
     initial: { (model: Self) in model.useCase.cachedAvailability },
-    make: { model in model.useCase.values() }
+    stream: { model in model.useCase.values() },
+    refresh: .resubscribe
   )
   var entries: ViewData<[Entry]>
 
@@ -41,7 +42,7 @@ Callbacks receive a weakly held owner. In an `@Observable` model, put `@Observat
 
 ## Render the data
 
-The development branch supports `placeholder:`. In v3.1, use `loading: .placeholder(Entry.placeholders)`.
+Pass `placeholder:` to show skeleton rows while waiting for the first result.
 
 ```swift
 List {
@@ -78,28 +79,27 @@ while its model lives. Releasing the model cancels the source even when somethin
 
 ## Request another result
 
-Cold sources perform work when connected; `await entries.reload()` cancels and resubscribes. Hot sources
-need a separate action that publishes through their existing subscription:
+Choose a `refresh:` policy on every stream. The example above uses `.resubscribe` because each
+subscription starts a finite request. For an ongoing stream, use `.disabled` to observe without
+reload or retry, or `.perform` to run a separate action when someone requests a refresh.
 
 ```swift
 @ViewDataSource(
-  make: { (model: Self) in model.useCase.values() },
-  refresh: { model, _ in await model.useCase.refresh() }
+  stream: { (model: Self) in model.useCase.values() },
+  refresh: .perform { model, _ in try await model.useCase.refresh() }
 )
 var entries: ViewData<[Entry]>
 ```
 
-Connecting calls the factory without invoking the refresh action. A hot source can passively
-observe repository or use-case outcomes and replay a cached snapshot. The model requests initial
-loading explicitly and chooses the data layer's caching policy. Explicit reload and failure retry
-invoke the configured refresh action. Reload works immediately after first access, before a view
-renders, and keeps the model-owned subscription alive afterward.
+Connecting subscribes without calling the action. Call `await entries.reload()` to request work,
+even before a view renders. The action can throw to report failure while retaining the latest value.
+Returning without an update preserves any previous failure until the stream publishes a new outcome.
 
 For automatic rebinding, add `id: \Self.selectedFilter` to the macro, where the projected value is
 `Equatable` and reads observable selection inputs. Only a changed identity rebuilds the connection;
-`make` runs untracked. Omit `id` for a fixed connection, or use a computed identity for multiple
-inputs. A `make:` declaration keeps successful content when rebinding. A hot source only
-subscribes on rebind. Use `await entries.reload()` for an explicit request. Reset before changing domain identity
+`stream` runs untracked. Omit `id` for a fixed connection, or use a computed identity for multiple
+inputs. A `stream:` declaration keeps successful content when rebinding. `.perform` and `.disabled` only
+subscribe on rebind. Use `await entries.reload()` for an explicit request. Reset before changing domain identity
 when the previous value should be cleared.
 
 SwiftUI can await the producer's request directly:
@@ -110,13 +110,13 @@ SwiftUI can await the producer's request directly:
 }
 ```
 
-The refresh closure must await the actual work. A cold reload waits for the sequence to finish,
-so ongoing streams should provide a refresh action. For each identity, the first cold reload
-can join startup before the first update. Later reloads resubscribe.
+The `.perform` action must await the actual work. With `.resubscribe`, reload waits for the
+sequence to finish. For each identity, the first reload can join startup before the first
+update. Later reloads resubscribe.
 
 ## Reload a screen's independent chunks
 
-For a screen of hot streams, one method can pass the reason to every refresh action.
+For a screen with several `.perform` actions, one method can pass the reason to all of them.
 
 ```swift
 func reload(_ reason: ViewDataReloadReason) async {
@@ -132,7 +132,7 @@ func reload(_ reason: ViewDataReloadReason) async {
 The batch starts requests concurrently and waits for every action. Each chunk handles its own
 success, failure, and retry UI. Caller cancellation propagates to outstanding requests.
 
-Cold streams and `ViewDataProducer` already load on connection. For those sources, skip the
+`.resubscribe` streams and `ViewDataProducer` already load on connection. For those sources, skip the
 startup task or use `await Ensemble.reload(profile, activity, notifications)` to share pending
 startup work. An explicit `.automatic` asks a producer for a separate refresh.
 

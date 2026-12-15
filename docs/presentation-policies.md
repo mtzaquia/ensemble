@@ -27,7 +27,7 @@ value and belongs in the content builder.
 
 ### Choose loading behavior
 
-The development branch adds `placeholder:` and `retaining:`. Both keep renderable content
+Both retention choices keep renderable content
 visible during refresh. For a first load, omit the placeholder to show nothing or supply
 a value to render skeletons immediately.
 
@@ -91,7 +91,7 @@ so an explicit placeholder can still be used while loading. See [Render optional
 
 Keep the same `ViewData` instance across refreshes and observed source changes. Reload the
 existing source to keep the previous success available. When the connection identity changes,
-`make:` retains the last success and `updates:` replaces it with the new producer’s cache,
+`stream:` retains the last success and `producer:` replaces it with the new producer’s cache,
 which can be unavailable. See [rebinding](source-backed-data.md#rebind-through-connection-identity).
 Avoid resetting or supplying an artificial empty success merely because another request starts.
 Use `reset()` when the old value is no longer suitable, such as when switching accounts. That
@@ -164,13 +164,14 @@ the new initializer. It keeps usable content after a failed refresh, so a retry 
 the failure builder stays hidden. Add `retaining: .unlessFailure` to show the error and retry
 button on every failure. This applies to both regular and `unwrapping:` calls.
 
-Passing `loading:` or a `failure:` policy selects a deprecated initializer. These four
-initializers keep their v3.1 defaults. With a failure builder they replace content on failure.
-Without one they retain usable content. Explicit policy choices still take precedence.
+Version 4.0 removes the `loading:` and `failure:` policy arguments. The trailing
+`failure:` view builder remains available.
 
 | v3.1 arguments | Arguments that preserve v3.1 behavior |
 | --- | --- |
-| No policies, with a failure builder | `retaining: .unlessFailure` |
+| No policies or just `loading: .retained`, with a failure builder | `retaining: .unlessFailure` |
+| `loading: .retained` without a failure builder | Omit the argument |
+| `loading: .placeholder(value)` without a failure builder | `placeholder: value` |
 | `loading: .placeholder(value), failure: .retained` | `placeholder: value` |
 | `loading: .placeholder(value)` with a failure builder | `placeholder: value, retaining: .unlessFailure` |
 | `failure: .retained` | `retaining: .always` |
@@ -211,7 +212,7 @@ successful result is retained.
 
 ## Own animation at the right boundary
 
-On the development branch, `asyncContentAnimations(phase:content:)` gives each `AsyncContent`
+`asyncContentAnimations(phase:content:)` gives each `AsyncContent`
 two independent choices. Both default to `nil`. Ensemble supplies no animation on first render.
 
 - **Phase** covers a switch between hidden, placeholder, real content and failure views.
@@ -318,7 +319,7 @@ list an intermediate transaction and cause a jump.
 
 Remove `.animation(..., value: data.latestValueRevision)` from the list and replace the old
 `.phaseAnimation(...)` with one `.asyncContentAnimations(phase:content:)` on the list.
-The deprecated APIs keep their 3.x behavior.
+Version 4.0 removes both the revision and the lifecycle animation modifier.
 
 | Previous intent | Replacement |
 | --- | --- |
@@ -327,9 +328,9 @@ The deprecated APIs keep their 3.x behavior.
 | Observe every lifecycle change, including loading over retained rows | Use `data.phase.kind` on the view that displays lifecycle state |
 | Animate only changes in a particular field | Use SwiftUI's `.animation(_:value:)` on that field's view |
 
-The old phase modifier follows the data lifecycle. The new phase choice follows visible
-presentation. The old revision compares whole values after its first read. The new modifiers
-do not compare payloads, require `Equatable`, or force replacement of rows with stable IDs.
+In 3.1, the phase modifier followed the data lifecycle and the revision compared whole values.
+In 4.0, phase animation follows visible presentation. Ensemble does not compare payloads,
+require `Equatable`, or force replacement of rows with stable IDs.
 
 ## Compose independent regions
 
