@@ -34,86 +34,11 @@ public nonisolated enum AsyncContentSource: Hashable, Sendable {
     case placeholder
 }
 
-/// Controls empty and loading states for the legacy `loading:` initializers of ``AsyncContent``.
-///
-/// New calls use `placeholder:` for first-load content and retain usable values during refresh.
-/// There is no direct equivalent of ``hidden`` during refresh.
-///
-/// When retry begins from visible failure content, that failure remains visible until the
-/// destination receives another result. The loading presentation does not replace it in between.
-public enum AsyncContentLoadingPolicy<Value> {
-    /// Renders no successful or placeholder content while the data is empty or loading.
-    case hidden
-
-    /// Renders the retained successful value when one exists, and otherwise renders no content.
-    case retained
-
-    /// Renders the retained successful value when one exists, falling back to a caller-supplied
-    /// value.
-    ///
-    /// The retained value is marked with ``AsyncContentSource/retained``. The fallback value is
-    /// marked with ``AsyncContentSource/placeholder``; it is presentation input and is never stored
-    /// in the `ViewData` value.
-    case placeholder(Value)
-}
-
-extension AsyncContentLoadingPolicy {
-    func presentation(retained: Value?) -> (value: Value, source: AsyncContentSource)? {
-        switch self {
-        case .hidden:
-            nil
-        case .retained:
-            retained.map { ($0, .retained) }
-        case .placeholder(let placeholder):
-            retained.map { ($0, .retained) } ?? (placeholder, .placeholder)
-        }
-    }
-}
-
-/// Controls the failure builder in the legacy policy initializers of ``AsyncContent``.
-///
-/// New calls use ``AsyncContentRetention``. Pass `retaining: .unlessFailure` to replace
-/// successful content with the failure view.
-public enum AsyncContentFailurePolicy {
-    /// Renders the retained successful value when one exists, falling back to the failure builder
-    /// otherwise.
-    case retained
-
-    /// Renders the failure builder instead of successful or retained content.
-    case failureContent
-}
-
-/// Controls failure without a failure builder in the legacy policy initializers of ``AsyncContent``.
-///
-/// New calls use ``AsyncContentRetention``. Pass `retaining: .unlessFailure` to hide
-/// successful content after failure.
-public enum AsyncContentFailureFallbackPolicy {
-    /// Renders no content for the failure.
-    case hidden
-
-    /// Renders the retained successful value when one exists, and otherwise renders no content.
-    case retained
-}
-
 enum AsyncContentFailureRendering {
     case hidden
     case retainedOrHidden
     case retainedOrFailure
     case failureContent
-
-    init(_ policy: AsyncContentFailurePolicy) {
-        self = switch policy {
-        case .retained: .retainedOrFailure
-        case .failureContent: .failureContent
-        }
-    }
-
-    init(_ policy: AsyncContentFailureFallbackPolicy) {
-        self = switch policy {
-        case .hidden: .hidden
-        case .retained: .retainedOrHidden
-        }
-    }
 
     func showsFailure(hasValue: Bool) -> Bool {
         switch self {
@@ -137,24 +62,6 @@ enum AsyncContentRenderingKind: Equatable {
     case placeholder
     case content
     case failure
-}
-
-// Lifecycle identity is independent of the category selected by the rendering policies.
-// In particular, a placeholder and a successful value share content identity but not phase.
-enum AsyncContentPhase: Equatable {
-    case empty
-    case loading
-    case content
-    case failure
-
-    init<Value>(_ phase: ViewData<Value>.Phase) {
-        switch phase {
-        case .empty: self = .empty
-        case .loading: self = .loading
-        case .success: self = .content
-        case .failure: self = .failure
-        }
-    }
 }
 
 extension AsyncContentRendering {
@@ -187,18 +94,18 @@ enum AsyncContentData<Value> {
     }
 
     func presentation(
-        loadingPolicy: AsyncContentLoadingPolicy<Value>,
+        placeholder: Value?,
         failureRendering: AsyncContentFailureRendering
     ) -> AsyncContentPresentation<Value> {
         switch self {
         case .value(let data):
             data.untrackedPresentation.asyncContentPresentation(
-                loadingPolicy: loadingPolicy, failureRendering: failureRendering,
+                placeholder: placeholder, failureRendering: failureRendering,
                 project: { .some($0) }
             )
         case .optionalValue(let data):
             data.untrackedPresentation.asyncContentPresentation(
-                loadingPolicy: loadingPolicy, failureRendering: failureRendering,
+                placeholder: placeholder, failureRendering: failureRendering,
                 project: { $0 }
             )
         }
@@ -212,7 +119,7 @@ enum AsyncContentData<Value> {
             return { [weak data] selection in
                 guard let data else { return .hidden }
                 return data.untrackedPresentation.asyncContentPresentation(
-                    loadingPolicy: selection.loading, failureRendering: selection.failure,
+                    placeholder: selection.placeholder, failureRendering: selection.failure,
                     project: { _ in () }
                 ).rendering.kind
             }
@@ -220,7 +127,7 @@ enum AsyncContentData<Value> {
             return { [weak data] selection in
                 guard let data else { return .hidden }
                 return data.untrackedPresentation.asyncContentPresentation(
-                    loadingPolicy: selection.loading, failureRendering: selection.failure,
+                    placeholder: selection.placeholder, failureRendering: selection.failure,
                     project: { $0.map { _ in () } }
                 ).rendering.kind
             }
@@ -231,7 +138,6 @@ enum AsyncContentData<Value> {
 struct AsyncContentPresentation<Value> {
     let rendering: AsyncContentRendering<Value>
     let revision: ViewDataPresentationRevision
-    let phase: AsyncContentPhase
 }
 
 /// Renders a ``ViewData`` value according to view-local loading and failure policies.
@@ -239,7 +145,6 @@ struct AsyncContentPresentation<Value> {
 /// By default, successful content stays visible through refresh and failure, even with a
 /// failure builder. Use `retaining: .unlessFailure` to replace it on failure. Pass `placeholder:`
 /// to show fallback content while empty or loading without a renderable value.
-/// Deprecated loading-policy initializers keep their original failure defaults.
 ///
 /// `AsyncContent` does not impose a list, section, stack, or other layout container. Its policies
 /// apply only to the content produced by this instance, whether that content is a row, section, or
@@ -257,11 +162,10 @@ struct AsyncContentPresentation<Value> {
 /// hiding or removing `AsyncContent` does not disconnect it. Ordinary data needs an explicit load.
 public struct AsyncContent<Value, Content: View, FailureContent: View>: View {
     private let data: AsyncContentData<Value>
-    private let loadingPolicy: AsyncContentLoadingPolicy<Value>
+    private let placeholder: Value?
     private let failureRendering: AsyncContentFailureRendering
     @Environment(\.ensembleAnimations) private var animations
     @Environment(\.ensemblePhaseTransition) private var phaseTransition
-    @Environment(\.ensemblePhaseAnimation) private var legacyAnimation
     @State private var observation = AsyncContentObservation()
     private let content: (Value, AsyncContentSource) -> Content
     private let failureContent: (any Error, ViewDataRetryAction?) -> FailureContent
@@ -272,12 +176,11 @@ public struct AsyncContent<Value, Content: View, FailureContent: View>: View {
         let observation = observation
         let _ = observation.revision
         let snapshot = presentation
-        let lifecycleAnimation = animations == nil ? legacyAnimation : nil
         let _ = observation.bind(
-            to: data, animation: lifecycleAnimation,
+            to: data,
             selection: animations.flatMap {
                 AsyncContentAnimationSelection(
-                    $0, shown: snapshot.rendering.kind, loading: loadingPolicy, failure: failureRendering
+                    $0, shown: snapshot.rendering.kind, placeholder: placeholder, failure: failureRendering
                 )
             }
         )
@@ -285,89 +188,21 @@ public struct AsyncContent<Value, Content: View, FailureContent: View>: View {
         AsyncContentRenderer(
             rendering: snapshot.rendering,
             presentationRevision: snapshot.revision,
-            phase: snapshot.phase,
-            phaseAnimation: lifecycleAnimation,
             transition: phaseTransition,
             content: content,
             failureContent: failureContent
         )
     }
 
-    /// Creates content with a dedicated failure view.
-    ///
-    /// This legacy initializer keeps content while loading and replaces it on failure by default.
-    ///
-    /// The failure builder runs for ``AsyncContentFailurePolicy/failureContent`` and for
-    /// ``AsyncContentFailurePolicy/retained`` when no retained successful value exists. It does not
-    /// run when the retained policy can render that value. Invoking its retry action keeps the
-    /// presented failure visible until the destination receives another success or failure.
-    ///
-    /// - Parameters:
-    ///   - data: The presentation state to render.
-    ///   - loading: The presentation used while `data` is empty or loading.
-    ///   - failure: The presentation used after `data` receives a failure.
-    ///   - content: A builder receiving the rendered value and whether its source is latest,
-    ///     retained, or a placeholder.
-    ///   - failureContent: A builder receiving the error and the binding's configured retry action,
-    ///     when available.
-    @available(*, deprecated, message: "Use retaining: .unlessFailure for failure replacement or .always to retain content. Use placeholder: for first-load content.")
-    public init(
-        _ data: ViewData<Value>,
-        loading: AsyncContentLoadingPolicy<Value> = .retained,
-        failure: AsyncContentFailurePolicy = .failureContent,
-        @ViewBuilder content: @escaping (Value, AsyncContentSource) -> Content,
-        @ViewBuilder failure failureContent: @escaping (any Error, ViewDataRetryAction?) -> FailureContent
-    ) {
-        self.init(
-            data: .value(data),
-            loading: loading,
-            failureRendering: AsyncContentFailureRendering(failure),
-            content: content,
-            failureContent: failureContent
-        )
-    }
-
-    /// Creates content without a dedicated failure view.
-    ///
-    /// By default, loading and failure render the retained successful value when one exists, and
-    /// otherwise render nothing.
-    ///
-    /// Use ``AsyncContentFailureFallbackPolicy/retained`` to render retained successful content
-    /// after a failure, or ``AsyncContentFailureFallbackPolicy/hidden`` to render nothing.
-    /// ``AsyncContentFailurePolicy/failureContent`` is intentionally unavailable because this
-    /// overload has no failure content to render.
-    ///
-    /// - Parameters:
-    ///   - data: The presentation state to render.
-    ///   - loading: The presentation used while `data` is empty or loading.
-    ///   - failure: The presentation used after `data` receives a failure.
-    ///   - content: A builder receiving the rendered value and whether its source is latest,
-    ///     retained, or a placeholder.
-    @available(*, deprecated, message: "Use placeholder: for first-load content. Pass retaining: .unlessFailure to hide content on failure.")
-    public init(
-        _ data: ViewData<Value>,
-        loading: AsyncContentLoadingPolicy<Value> = .retained,
-        failure: AsyncContentFailureFallbackPolicy = .retained,
-        @ViewBuilder content: @escaping (Value, AsyncContentSource) -> Content
-    ) where FailureContent == EmptyView {
-        self.init(
-            data: .value(data),
-            loading: loading,
-            failureRendering: AsyncContentFailureRendering(failure),
-            content: content,
-            failureContent: { _, _ in EmptyView() }
-        )
-    }
-
     init(
         data: AsyncContentData<Value>,
-        loading: AsyncContentLoadingPolicy<Value>,
+        placeholder: Value?,
         failureRendering: AsyncContentFailureRendering,
         content: @escaping (Value, AsyncContentSource) -> Content,
         failureContent: @escaping (any Error, ViewDataRetryAction?) -> FailureContent
     ) {
         self.data = data
-        self.loadingPolicy = loading
+        self.placeholder = placeholder
         self.failureRendering = failureRendering
         self.content = content
         self.failureContent = failureContent
@@ -375,73 +210,9 @@ public struct AsyncContent<Value, Content: View, FailureContent: View>: View {
 }
 
 extension AsyncContent {
-    /// Creates content by unwrapping each non-`nil` value, with a dedicated failure view.
-    ///
-    /// This legacy initializer replaces content on failure by default.
-    /// A successful `nil` value omits the content without changing the underlying ``ViewData``
-    /// phase. Loading and failure policies cannot present a retained `nil` as content. While the
-    /// phase is empty or loading, an explicit placeholder is still rendered because it is
-    /// non-optional presentation input.
-    ///
-    /// - Parameters:
-    ///   - data: The optional presentation state to render.
-    ///   - loading: The presentation used while `data` is empty or loading.
-    ///   - failure: The presentation used after `data` receives a failure.
-    ///   - content: A builder receiving the unwrapped value and whether its source is latest,
-    ///     retained, or a placeholder.
-    ///   - failureContent: A builder receiving the error and the binding's configured retry action,
-    ///     when available.
-    @available(*, deprecated, message: "Use retaining: .unlessFailure for failure replacement or .always to retain content. Use placeholder: for first-load content.")
-    public init(
-        unwrapping data: ViewData<Value?>,
-        loading: AsyncContentLoadingPolicy<Value> = .retained,
-        failure: AsyncContentFailurePolicy = .failureContent,
-        @ViewBuilder content: @escaping (Value, AsyncContentSource) -> Content,
-        @ViewBuilder failure failureContent: @escaping (any Error, ViewDataRetryAction?) -> FailureContent
-    ) {
-        self.init(
-            data: .optionalValue(data),
-            loading: loading,
-            failureRendering: AsyncContentFailureRendering(failure),
-            content: content,
-            failureContent: failureContent
-        )
-    }
-
-    /// Creates content by unwrapping each non-`nil` value, without a dedicated failure view.
-    ///
-    /// A successful `nil` value omits the content without changing the underlying ``ViewData``
-    /// phase. Loading and failure policies cannot present a retained `nil` as content. While the
-    /// phase is empty or loading, an explicit placeholder is still rendered because it is
-    /// non-optional presentation input.
-    ///
-    /// - Parameters:
-    ///   - data: The optional presentation state to render.
-    ///   - loading: The presentation used while `data` is empty or loading.
-    ///   - failure: The presentation used after `data` receives a failure.
-    ///   - content: A builder receiving the unwrapped value and whether its source is latest,
-    ///     retained, or a placeholder.
-    @available(*, deprecated, message: "Use placeholder: for first-load content. Pass retaining: .unlessFailure to hide content on failure.")
-    public init(
-        unwrapping data: ViewData<Value?>,
-        loading: AsyncContentLoadingPolicy<Value> = .retained,
-        failure: AsyncContentFailureFallbackPolicy = .retained,
-        @ViewBuilder content: @escaping (Value, AsyncContentSource) -> Content
-    ) where FailureContent == EmptyView {
-        self.init(
-            data: .optionalValue(data),
-            loading: loading,
-            failureRendering: AsyncContentFailureRendering(failure),
-            content: content,
-            failureContent: { _, _ in EmptyView() }
-        )
-    }
-}
-
-extension AsyncContent {
     var presentation: AsyncContentPresentation<Value> {
         data.presentation(
-            loadingPolicy: loadingPolicy,
+            placeholder: placeholder,
             failureRendering: failureRendering
         )
     }
@@ -467,13 +238,11 @@ final class AsyncContentObservation: ViewDataPresentationObserver {
 
     var revision: UInt = 0
     @ObservationIgnored private weak var source: (any ViewDataPresentationSource)?
-    @ObservationIgnored private var animation: Animation?
     @ObservationIgnored private var selection: AsyncContentAnimationSelection?
     @ObservationIgnored private var reader: AnimationReader?
 
     func bind<Value>(
         to data: AsyncContentData<Value>,
-        animation: Animation?,
         selection: AsyncContentAnimationSelection? = nil
     ) {
         let source = data.presentationSource
@@ -483,7 +252,6 @@ final class AsyncContentObservation: ViewDataPresentationObserver {
             source.addPresentationObserver(self)
             reader = nil
         }
-        self.animation = animation
         // Reuse only the source projection. Policies, animation choices and the last
         // rendered branch can change independently of the source on any render.
         if let selection {
@@ -501,11 +269,6 @@ final class AsyncContentObservation: ViewDataPresentationObserver {
             withTransaction(\.asyncContentAnimation, requested) {
                 revision &+= 1
             }
-        } else if phaseChanged, let animation {
-            // Set only this transaction property; custom caller transaction values remain intact.
-            withTransaction(\.animation, animation) {
-                revision &+= 1
-            }
         } else {
             revision &+= 1
         }
@@ -515,24 +278,20 @@ final class AsyncContentObservation: ViewDataPresentationObserver {
 struct AsyncContentAnimationSelection {
     let animations: AsyncContentAnimations
     let shown: AsyncContentRenderingKind
-    let loading: AsyncContentLoadingPolicy<Void>
+    let placeholder: Void?
     let failure: AsyncContentFailureRendering
 
     init?<Value>(
         _ animations: AsyncContentAnimations,
         shown: AsyncContentRenderingKind,
-        loading: AsyncContentLoadingPolicy<Value>,
+        placeholder: Value?,
         failure: AsyncContentFailureRendering
     ) {
         guard animations.phase != nil || animations.content != nil else { return nil }
         self.animations = animations
         self.shown = shown
         // Only the presence of a placeholder affects which branch renders.
-        self.loading = switch loading {
-        case .hidden: .hidden
-        case .retained: .retained
-        case .placeholder: .placeholder(())
-        }
+        self.placeholder = placeholder.map { _ in () }
         self.failure = failure
     }
 
@@ -550,39 +309,32 @@ private struct AsyncContentRenderer<Value, Content: View, FailureContent: View>:
     // This concrete input distinguishes accepted presentation changes whose opaque rendering values
     // cannot be compared structurally by SwiftUI.
     let presentationRevision: ViewDataPresentationRevision
-    let phase: AsyncContentPhase
-    let phaseAnimation: Animation?
     let transition: AnyTransition?
     let content: (Value, AsyncContentSource) -> Content
     let failureContent: (any Error, ViewDataRetryAction?) -> FailureContent
 
     var body: some View {
-        Group {
-            switch rendering {
-            case .hidden:
-                EmptyView()
-            case .content(let value, let source):
-                if let transition {
-                    // Separate structural branches allow a real placeholder transition while
-                    // keeping the latest and retained subtree stable across refreshes.
-                    if source == .placeholder {
-                        content(value, source).transition(transition)
-                    } else {
-                        content(value, source).transition(transition)
-                    }
+        switch rendering {
+        case .hidden:
+            EmptyView()
+        case .content(let value, let source):
+            if let transition {
+                // Separate structural branches allow a real placeholder transition while
+                // keeping the latest and retained subtree stable across refreshes.
+                if source == .placeholder {
+                    content(value, source).transition(transition)
                 } else {
-                    content(value, source)
+                    content(value, source).transition(transition)
                 }
-            case .failure(let error, let retryAction):
-                if let transition {
-                    failureContent(error, retryAction).transition(transition)
-                } else {
-                    failureContent(error, retryAction)
-                }
+            } else {
+                content(value, source)
             }
-        }
-        .transaction(value: phase) { transaction in
-            applyAsyncContentAnimation(phaseAnimation, to: &transaction)
+        case .failure(let error, let retryAction):
+            if let transition {
+                failureContent(error, retryAction).transition(transition)
+            } else {
+                failureContent(error, retryAction)
+            }
         }
     }
 }
@@ -592,7 +344,7 @@ private extension ViewData.Presentation {
     // the rendering kind, so the optimizer can discard the revision and projected payload.
     @inline(__always)
     func asyncContentPresentation<Output>(
-        loadingPolicy: AsyncContentLoadingPolicy<Output>,
+        placeholder: Output?,
         failureRendering: AsyncContentFailureRendering,
         project: (Value) -> Output?
     ) -> AsyncContentPresentation<Output> {
@@ -600,7 +352,6 @@ private extension ViewData.Presentation {
         case .unavailable: nil
         case .available(let value): project(value)
         }
-        let phase = self.phase
         let rendering: AsyncContentRendering<Output>
         if let error, failureRendering.showsFailure(hasValue: projected != nil) {
             // Keep a visible failure builder in place while retrying.
@@ -608,8 +359,8 @@ private extension ViewData.Presentation {
         } else {
             rendering = switch phase {
             case .empty, .loading:
-                loadingPolicy.presentation(retained: projected)
-                    .map { .content($0.value, $0.source) } ?? .hidden
+                projected.map { .content($0, .retained) }
+                    ?? placeholder.map { .content($0, .placeholder) } ?? .hidden
             case .success:
                 projected.map { .content($0, .latest) } ?? .hidden
             case .failure:
@@ -618,8 +369,6 @@ private extension ViewData.Presentation {
                     : projected.map { .content($0, .retained) } ?? .hidden
             }
         }
-        return AsyncContentPresentation(
-            rendering: rendering, revision: revision, phase: AsyncContentPhase(phase)
-        )
+        return AsyncContentPresentation(rendering: rendering, revision: revision)
     }
 }

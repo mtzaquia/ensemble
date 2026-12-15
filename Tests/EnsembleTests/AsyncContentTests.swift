@@ -94,26 +94,26 @@ struct AsyncContentTests {
             _ = AsyncContent(data) { value, _ in
                 Text("\(value)")
             }
-            .phaseAnimation(animation)
+            .asyncContentAnimations(phase: animation)
 
             _ = AsyncContent(data) { value, _ in
                 Text("\(value)")
             } failure: { error, _ in
                 Text(error.localizedDescription)
             }
-            .phaseAnimation(animation)
+            .asyncContentAnimations(phase: animation)
 
             _ = AsyncContent(unwrapping: optionalData) { value, _ in
                 Text("\(value)")
             }
-            .phaseAnimation(animation)
+            .asyncContentAnimations(phase: animation)
 
             _ = AsyncContent(unwrapping: optionalData) { value, _ in
                 Text("\(value)")
             } failure: { error, _ in
                 Text(error.localizedDescription)
             }
-            .phaseAnimation(animation)
+            .asyncContentAnimations(phase: animation)
         }
     }
 
@@ -126,7 +126,7 @@ struct AsyncContentTests {
             _ = AsyncContent(data) { value, _ in
                 Text("\(value)")
             }
-            .phaseAnimation(.snappy)
+            .asyncContentAnimations(phase: .snappy)
         }
 
         data.reset()
@@ -138,7 +138,6 @@ struct AsyncContentTests {
     func writesDoNotObservePresentation() {
         let data = ViewData(.available(1))
         let observation = ObservationCounter()
-        _ = data.latestValueRevision
         observation.track {
             data.set(2)
             let token = data.beginLoading()
@@ -153,7 +152,7 @@ struct AsyncContentTests {
     func bodyObservesPresentation() {
         let data = ViewData(.available(1))
         let content = AsyncContentObservation()
-        content.bind(to: .value(data), animation: nil)
+        content.bind(to: .value(data))
         let observation = ObservationCounter()
 
         observation.track {
@@ -170,12 +169,12 @@ struct AsyncContentTests {
         let first = ViewData(.available(1))
         let second = ViewData(.available(2))
         let observation = AsyncContentObservation()
-        observation.bind(to: .value(first), animation: .snappy)
-        observation.bind(to: .value(first), animation: nil)
+        observation.bind(to: .value(first))
+        observation.bind(to: .value(first))
         first.set(3)
         #expect(observation.revision == 1)
 
-        observation.bind(to: .value(second), animation: .snappy)
+        observation.bind(to: .value(second))
         first.reset()
         #expect(observation.revision == 1)
         second.reset()
@@ -189,7 +188,7 @@ struct AsyncContentTests {
         do {
             let data = ViewData(.available(1))
             weakData = data
-            observation.bind(to: .value(data), animation: nil)
+            observation.bind(to: .value(data))
         }
         #expect(weakData == nil)
 
@@ -198,7 +197,7 @@ struct AsyncContentTests {
         do {
             let temporary = AsyncContentObservation()
             weakObservation = temporary
-            temporary.bind(to: .value(data), animation: nil)
+            temporary.bind(to: .value(data))
         }
         #expect(weakObservation == nil)
         data.reset()
@@ -211,10 +210,10 @@ struct AsyncContentTests {
         let unwrapped = AsyncContentData.optionalValue(data).makeAnimationReader()
         let animations = AsyncContentAnimations(phase: .default, content: .linear)
         let retained = try #require(AsyncContentAnimationSelection(
-            animations, shown: .content, loading: .placeholder(0), failure: .retainedOrFailure
+            animations, shown: .content, placeholder: 0, failure: .retainedOrFailure
         ))
         let replacing = try #require(AsyncContentAnimationSelection(
-            animations, shown: .content, loading: .placeholder(0), failure: .failureContent
+            animations, shown: .content, placeholder: 0, failure: .failureContent
         ))
 
         #expect(direct(retained) == .content)
@@ -243,10 +242,10 @@ struct AsyncContentTests {
             weakData = data
             weakPlaceholder = placeholder
             observation.bind(
-                to: .value(data), animation: nil,
+                to: .value(data),
                 selection: AsyncContentAnimationSelection(
                     .init(phase: .default, content: nil), shown: .placeholder,
-                    loading: .placeholder(placeholder), failure: .retainedOrHidden
+                    placeholder: placeholder, failure: .retainedOrHidden
                 )
             )
             data.set(Payload())
@@ -304,25 +303,25 @@ struct AsyncContentTests {
         let content = AsyncContent(data, placeholder: 0) { value, _ in
             Text("\(value)")
         }
-        #expect(content.presentation.phase == .empty)
+        #expect(data.phase.kind == .empty)
         #expect(content.rendering.kind == .placeholder)
 
         data.beginLoading()
-        #expect(content.presentation.phase == .loading)
+        #expect(data.phase.kind == .loading)
         #expect(content.rendering.kind == .placeholder)
 
         data.set(42)
-        #expect(content.presentation.phase == .content)
+        #expect(data.phase.kind == .success)
         #expect(content.rendering.kind == .content)
 
         data.set(43)
-        #expect(content.presentation.phase == .content)
+        #expect(data.phase.kind == .success)
 
         data.fail(TestError.expected)
-        #expect(content.presentation.phase == .failure)
+        #expect(data.phase.kind == .failure)
 
         data.reset()
-        #expect(content.presentation.phase == .empty)
+        #expect(data.phase.kind == .empty)
     }
 
     @Test("Optional rendering uses the underlying lifecycle phase even when hidden or retained")
@@ -331,20 +330,20 @@ struct AsyncContentTests {
         let content = AsyncContent(unwrapping: data) { value, _ in
             Text("\(value)")
         }
-        #expect(content.presentation.phase == .content)
+        #expect(data.phase.kind == .success)
         #expect(content.rendering.kind == .hidden)
 
         data.beginLoading()
-        #expect(content.presentation.phase == .loading)
+        #expect(data.phase.kind == .loading)
         data.fail(TestError.expected)
-        #expect(content.presentation.phase == .failure)
+        #expect(data.phase.kind == .failure)
 
         data.set(42)
         data.beginLoading()
-        #expect(content.presentation.phase == .loading)
+        #expect(data.phase.kind == .loading)
         #expect(content.rendering.kind == .content)
         data.fail(TestError.expected)
-        #expect(content.presentation.phase == .failure)
+        #expect(data.phase.kind == .failure)
         #expect(content.rendering.kind == .content)
     }
 
@@ -380,17 +379,13 @@ struct AsyncContentTests {
         #expect(rows.rendering.content?.source == .placeholder)
     }
 
-    @Test("Only modern initializers retain content by default with a failure builder")
+    @Test("Initializers retain content by default with a failure builder")
     func defaultRetentionWithFailureBuilder() {
         let data = ViewData<Int>()
         let rows = AsyncContent(data) { _, _ in Text("Rows") } failure: { _, _ in Text("Error") }
-        let legacy = AsyncContent(data, loading: .placeholder(0)) { _, _ in
-            Text("Rows")
-        } failure: { _, _ in Text("Error") }
 
         data.fail(TestError.expected)
         #expect(rows.rendering.kind == .failure)
-        #expect(legacy.rendering.kind == .failure)
         data.beginLoading()
         #expect(rows.rendering.kind == .failure)
         data.set(42)
@@ -399,7 +394,6 @@ struct AsyncContentTests {
         #expect(data.phase.kind == .failure)
         #expect(rows.rendering.content?.source == .retained)
         #expect(rows.rendering.content?.value == 42)
-        #expect(legacy.rendering.kind == .failure)
     }
 
     @Test("Retention is local to each view during failure and retry")
@@ -454,52 +448,17 @@ struct AsyncContentTests {
         let defaultView = AsyncContent(unwrapping: data) { _, _ in Text("Value") } failure: { _, _ in
             Text("Failure")
         }
-        let legacy = AsyncContent(unwrapping: data, loading: .hidden) { _, _ in
-            Text("Value")
-        } failure: { _, _ in Text("Failure") }
         #expect(fallback.rendering.isHidden)
         data.beginLoading()
         #expect(fallback.rendering.content?.source == .placeholder)
         data.fail(TestError.expected)
         #expect(retained.rendering.kind == .failure)
         #expect(defaultView.rendering.kind == .failure)
-        #expect(legacy.rendering.kind == .failure)
         data.replace(value: .available(42), error: TestError.expected)
         #expect(retained.rendering.content?.source == .retained)
         #expect(fallback.rendering.content?.value == 42)
         #expect(hidden.rendering.isHidden)
         #expect(defaultView.rendering.content?.source == .retained)
-        #expect(legacy.rendering.kind == .failure)
-    }
-
-    @Test("Legacy failure policies map to the category actually rendered")
-    func failurePolicyCategories() {
-        let data = ViewData(.available(42))
-        data.fail(TestError.expected)
-
-        let retained = AsyncContent(data, failure: .retained) { value, _ in
-            Text("\(value)")
-        } failure: { error, _ in
-            Text(error.localizedDescription)
-        }
-        let replacement = AsyncContent(data, failure: .failureContent) { value, _ in
-            Text("\(value)")
-        } failure: { error, _ in
-            Text(error.localizedDescription)
-        }
-        let hidden = AsyncContent(data, failure: .hidden) { value, _ in
-            Text("\(value)")
-        }
-        let emptyData = ViewData<Int>()
-        emptyData.fail(TestError.expected)
-        let retainedFallback = AsyncContent(emptyData, failure: .retained) { value, _ in
-            Text("\(value)")
-        }
-
-        #expect(retained.rendering.kind == .content)
-        #expect(replacement.rendering.kind == .failure)
-        #expect(hidden.rendering.kind == .hidden)
-        #expect(retainedFallback.rendering.kind == .hidden)
     }
 
     @Test("Retry changes update builder input without changing the rendering category")
@@ -556,8 +515,8 @@ struct AsyncContentTests {
         #expect(presentation.source == .latest)
     }
 
-    @Test("Empty presentation follows the loading policy immediately")
-    func emptyPresentationUsesLoadingPolicy() throws {
+    @Test("Empty presentation uses a supplied placeholder immediately")
+    func emptyPresentationUsesPlaceholder() throws {
         let data = ViewData<Int>()
 
         let placeholderContent = AsyncContent(
@@ -585,11 +544,6 @@ struct AsyncContentTests {
             Text("\(value)")
         }
         #expect(retainedContent.rendering.isHidden)
-
-        let hiddenContent = AsyncContent(data, loading: .hidden) { value, _ in
-            Text("\(value)")
-        }
-        #expect(hiddenContent.rendering.isHidden)
     }
 
     @Test("Unwrapping treats a retained nil as unavailable while loading")
@@ -661,36 +615,25 @@ struct AsyncContentTests {
         #expect(unwrapped.rendering.content?.value == 42)
     }
 
-    @Test("A placeholder policy yields to retained content")
-    func placeholderPolicy() {
-        let placeholder = AsyncContentLoadingPolicy.placeholder(10).presentation(retained: nil)
-        let retained = AsyncContentLoadingPolicy.placeholder(10).presentation(retained: 20)
-
-        #expect(placeholder?.value == 10)
-        #expect(placeholder?.source == .placeholder)
-        #expect(retained?.value == 20)
-        #expect(retained?.source == .retained)
-    }
-
-    @Test("Hidden loading content retains a presented failure during retry")
-    func hiddenLoadingRetainsPresentedFailure() throws {
+    @Test("A visible failure stays in place during retry without a placeholder")
+    func retryWithoutPlaceholder() throws {
         let data = ViewData<Int>()
         data.fail(TestError.expected)
 
-        let failedContent = hiddenLoadingContent(data)
+        let failedContent = contentWithoutPlaceholder(data)
 
         let failureError = try #require(failedContent.rendering.failure?.error as? TestError)
         #expect(failureError == .expected)
 
         data.beginLoading()
 
-        let retryingContent = hiddenLoadingContent(data)
+        let retryingContent = contentWithoutPlaceholder(data)
         let retryError = try #require(retryingContent.rendering.failure?.error as? TestError)
         #expect(retryError == .expected)
 
         data.set(42)
 
-        let successfulContent = hiddenLoadingContent(data)
+        let successfulContent = contentWithoutPlaceholder(data)
         let success = try #require(successfulContent.rendering.content)
         #expect(success.value == 42)
         #expect(success.source == .latest)
@@ -699,7 +642,7 @@ struct AsyncContentTests {
         data.beginLoading()
         data.fail(TestError.subsequent)
 
-        let subsequentContent = hiddenLoadingContent(data)
+        let subsequentContent = contentWithoutPlaceholder(data)
         let subsequentError = try #require(
             subsequentContent.rendering.failure?.error as? TestError
         )
@@ -759,13 +702,12 @@ struct AsyncContentTests {
         continuations[2].finish()
     }
 
-    private func hiddenLoadingContent(
+    private func contentWithoutPlaceholder(
         _ data: ViewData<Int>
     ) -> AsyncContent<Int, Text, Text> {
         AsyncContent(
             data,
-            loading: .hidden,
-            failure: .failureContent
+            retaining: .unlessFailure
         ) { value, _ in
             Text("\(value)")
         } failure: { error, _ in

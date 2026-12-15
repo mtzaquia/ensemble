@@ -336,7 +336,7 @@ struct LoadableSourceTests {
         #expect(model.data.latestValue == .available(42))
         #expect(source.reads == 1)
         let observation = AsyncContentObservation()
-        observation.bind(to: .value(data), animation: nil)
+        observation.bind(to: .value(data))
         let baseline = observation.revision
         source.onLoad = {
             #expect(data.phase.kind == .loading)
@@ -401,8 +401,7 @@ struct LoadableSourceTests {
         let data = model.data
         await data.reload()
         let observation = AsyncContentObservation()
-        observation.bind(to: .value(data), animation: nil)
-        let seed = data.latestValueRevision
+        observation.bind(to: .value(data))
         let token = data.beginLoading()
         let baseline = observation.revision
         try await observeChange(in: data) {
@@ -412,20 +411,15 @@ struct LoadableSourceTests {
         #expect(observation.revision == baseline + 1)
         #expect(data.latestValue == .available(7))
         #expect(data.phase.kind == .failure)
-        let replacement = data.latestValueRevision
-        #expect(replacement != seed)
 
         try await observeChange(in: data) { model.source.send(.available(7)) }
         #expect(data.phase.kind == .success)
-        #expect(data.latestValueRevision == replacement)
         try await observeChange(in: data) { model.source.send(.unavailable, error: Offline()) }
         #expect(data.latestValue == .unavailable)
         #expect(data.phase.kind == .failure)
-        #expect(data.latestValueRevision == replacement)
         try await observeChange(in: data) { model.source.send(.available(nil)) }
         #expect(data.latestValue == .available(nil))
         #expect(data.phase.kind == .success)
-        #expect(data.latestValueRevision == replacement)
         try await observeChange(in: data) { model.source.send(.unavailable) }
         #expect(data.latestValue == .unavailable)
         #expect(data.phase.kind == .empty)
@@ -489,7 +483,7 @@ struct LoadableSourceTests {
         let data = model.filtered
         await data.reload()
         let observation = AsyncContentObservation()
-        observation.bind(to: .value(data), animation: nil)
+        observation.bind(to: .value(data))
         let baseline = observation.revision
         try await observeChange(in: data) {
             model.numbers.continuation.yield(-1)

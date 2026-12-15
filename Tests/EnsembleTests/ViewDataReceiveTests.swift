@@ -56,7 +56,7 @@ struct ViewDataReceiveTests {
         try #require(await eventually { model.events != nil })
         let events = try #require(model.events)
         let observation = AsyncContentObservation()
-        observation.bind(to: .value(data), animation: nil)
+        observation.bind(to: .value(data))
         let baseline = observation.revision
         events.yield(.snapshot(value: .available(42), error: AdaptedFailure.offline))
         try #require(await eventually { data.phase.kind == .failure })
@@ -154,7 +154,7 @@ struct ViewDataReceiveTests {
         #expect(await eventually { data.latestValue == .available(10) })
         let sink = try #require(oldSink)
         let observation = AsyncContentObservation()
-        observation.bind(to: .value(data), animation: nil)
+        observation.bind(to: .value(data))
         sink.replace(value: .available(11), error: AdaptedFailure.offline)
         #expect(data.phase.kind == .failure)
         #expect(data.latestValue == .available(11))

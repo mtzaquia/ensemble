@@ -78,32 +78,6 @@ struct ViewDataTests {
         #expect(data.phase.kind == .failure)
     }
 
-    @Test("Latest-value revisions identify their ViewData instance")
-    func latestValueRevisionIdentity() {
-        let data = ViewData<Int>()
-        let initial = data.latestValueRevision
-
-        #expect(initial == data.latestValueRevision)
-        #expect(initial != ViewData<Int>().latestValueRevision)
-
-        data.set(1)
-        #expect(data.latestValueRevision == initial)
-
-        data.set(2)
-        #expect(data.latestValueRevision != initial)
-    }
-
-    @Test("Initial-value construction does not artificially advance the revision")
-    func initialValueRevision() {
-        let data = ViewData(.available(1))
-        let initial = data.latestValueRevision
-
-        data.beginLoading()
-        data.set(1)
-
-        #expect(data.latestValueRevision == initial)
-    }
-
     @Test("Internal transitions preserve the latest value while loading and failed")
     func internalTransitions() {
         let data = ViewData<Int>()
@@ -156,8 +130,8 @@ struct ViewDataTests {
         #expect(data.latestValue == .unavailable)
     }
 
-    @Test("Only reading latestValueRevision enables equality checks on subsequent replacements")
-    func deferredRevisionComparison() {
+    @Test("Value replacements and snapshots never compare payloads")
+    func noPayloadComparison() {
         nonisolated final class Value: Equatable {
             let id: Int
             var comparisons = 0
@@ -179,39 +153,15 @@ struct ViewDataTests {
         data.set(second)
         #expect(first.comparisons == 0)
 
-        let baseline = data.latestValueRevision
-        #expect(second.comparisons == 0)
         let equivalent = Value(2)
         data.set(equivalent)
-        #expect(second.comparisons == 1)
-        #expect(data.latestValueRevision == baseline)
-
-        data.set(Value(3))
-        #expect(equivalent.comparisons == 1)
-        #expect(data.latestValueRevision != baseline)
+        #expect(second.comparisons == 0)
+        data.replace(value: .available(Value(3)), error: TestError.expected)
+        #expect(equivalent.comparisons == 0)
     }
 
-    @Test("Unequal replacements advance while successful, loading, or failed")
-    func unequalReplacementsAdvanceRevision() {
-        let data = ViewData(.available(1))
-        let initial = data.latestValueRevision
-
-        data.set(2)
-        let successfulReplacement = data.latestValueRevision
-        #expect(successfulReplacement != initial)
-
-        data.beginLoading()
-        data.set(3)
-        let loadingReplacement = data.latestValueRevision
-        #expect(loadingReplacement != successfulReplacement)
-
-        data.fail(TestError.expected)
-        data.set(4)
-        #expect(data.latestValueRevision != loadingReplacement)
-    }
-
-    @Test("Equal replacements retain the supplied instance without advancing")
-    func equalReplacementDoesNotAdvanceRevision() {
+    @Test("Equal replacements retain the supplied instance and invalidate once")
+    func equalReplacementInvalidatesOnce() {
         final class Model: Equatable {
             let id: Int
 
@@ -227,7 +177,6 @@ struct ViewDataTests {
         let initial = Model(id: 42)
         let replacement = Model(id: 42)
         let data = ViewData(.available(initial))
-        let latestValueRevision = data.latestValueRevision
         let presentationRevision = data.presentationRevision
         let observation = ViewDataPresentationObservation(data)
         observation.start()
@@ -235,88 +184,12 @@ struct ViewDataTests {
         data.set(replacement)
 
         #expect(observation.cycles == 1)
-        #expect(data.latestValueRevision == latestValueRevision)
         #expect(data.presentationRevision != presentationRevision)
         if case .available(let latest) = data.latestValue {
             #expect(latest === replacement)
         } else {
             Issue.record("Expected the equivalent replacement to remain available")
         }
-    }
-
-    @Test("Equal recovery from loading or failure does not advance")
-    func equalRecoveryDoesNotAdvanceRevision() {
-        let data = ViewData(.available(42))
-        let initial = data.latestValueRevision
-
-        data.beginLoading()
-        data.set(42)
-        #expect(data.isSuccessful)
-        #expect(data.latestValueRevision == initial)
-
-        data.fail(TestError.expected)
-        data.set(42)
-        #expect(data.isSuccessful)
-        #expect(data.latestValueRevision == initial)
-    }
-
-    @Test("Lifecycle, failure, retry, and finish-loading changes do not advance")
-    func lifecycleDoesNotAdvanceRevision() {
-        let data = ViewData(.available(42))
-        let initial = data.latestValueRevision
-
-        let token = data.beginLoading()
-        #expect(data.latestValueRevision == initial)
-        data.finishLoading(token)
-        #expect(data.latestValueRevision == initial)
-        data.fail(TestError.expected)
-        #expect(data.latestValueRevision == initial)
-        data.fail(TestError.expected)
-        #expect(data.latestValueRevision == initial)
-        data.installRetryAction(ViewDataRetryAction {})
-        #expect(data.latestValueRevision == initial)
-        data.removeRetryAction()
-        #expect(data.latestValueRevision == initial)
-    }
-
-    @Test("Reset and the first value after reset do not advance")
-    func resetDoesNotAdvanceRevision() {
-        let data = ViewData(.available(1))
-        data.set(2)
-        let changed = data.latestValueRevision
-
-        data.reset()
-        #expect(data.latestValueRevision == changed)
-        data.set(3)
-        #expect(data.latestValueRevision == changed)
-        data.set(4)
-        #expect(data.latestValueRevision != changed)
-    }
-
-    @Test("Available optional nil follows equality semantics")
-    func optionalNilRevision() {
-        let data = ViewData<Int?>(.available(nil))
-        let initial = data.latestValueRevision
-
-        data.set(nil)
-        #expect(data.latestValueRevision == initial)
-        data.set(1)
-        let nonNil = data.latestValueRevision
-        #expect(nonNil != initial)
-        data.set(nil)
-        #expect(data.latestValueRevision != nonNil)
-    }
-
-    @Test("Non-equatable values advance only after their first success")
-    func nonEquatableRevision() {
-        struct Value {}
-        let data = ViewData<Value>()
-        let initial = data.latestValueRevision
-
-        data.set(Value())
-        #expect(data.latestValueRevision == initial)
-        data.set(Value())
-        #expect(data.latestValueRevision != initial)
     }
 
     @Test("Observer registration changes take effect after the current delivery")
@@ -383,7 +256,6 @@ struct ViewDataTests {
     @Test("A successful update invalidates presentation coherently")
     func successfulUpdateIsCoherent() {
         let data = ViewData(.available([1, 2, 3]))
-        let initialLatestValueRevision = data.latestValueRevision
         let initialPresentationRevision = data.presentationRevision
         let observation = ViewDataPresentationObservation(data)
 
@@ -393,7 +265,6 @@ struct ViewDataTests {
         #expect(observation.cycles == 1)
         #expect(data.isSuccessful)
         #expect(data.latestValue == .available([3, 2, 1]))
-        #expect(data.latestValueRevision != initialLatestValueRevision)
         #expect(data.presentationRevision != initialPresentationRevision)
     }
 
@@ -994,8 +865,8 @@ struct ViewDataTests {
         continuation.finish()
     }
 
-    @Test("Owner release removes retry without changing the latest-value revision")
-    func ownerReleasePreservesLatestValueRevision() async {
+    @Test("Owner release removes retry and preserves the failure")
+    func ownerReleasePreservesFailure() async {
         let (stream, continuation) = AsyncStream<Result<Int, TestError>>.makeStream()
         var fixture: SourceFixture<Int, _>? = SourceFixture(make: { stream })
         let data = fixture!.data
@@ -1003,11 +874,10 @@ struct ViewDataTests {
         #expect(await eventually { data.binding?.isConnected == true })
         continuation.yield(.failure(.expected))
         #expect(await eventually { data.isFailed && data.retryAction != nil })
-        let revision = data.latestValueRevision
         fixture = nil
         #expect(data.isFailed)
         #expect(data.retryAction == nil)
-        #expect(data.latestValueRevision == revision)
+        #expect(data.latestValue == .unavailable)
     }
 
     @Test("Owner release settles cold loading and disarms reload and retained retry")
@@ -1212,7 +1082,6 @@ private final class ViewDataPresentationObservation<Value> {
         withObservationTracking {
             _ = data.phase
             _ = data.latestValue
-            _ = data.latestValueRevision
             _ = data.presentationRevision
         } onChange: { [weak self] in
             MainActor.assumeIsolated {

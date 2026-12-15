@@ -64,7 +64,7 @@ extension AsyncContent {
     ) {
         self.init(
             data: .value(data),
-            loading: .placeholder(placeholder),
+            placeholder: .some(placeholder),
             failureRendering: retaining.withFailureView,
             content: content,
             failureContent: failure
@@ -86,7 +86,7 @@ extension AsyncContent {
     ) where FailureContent == EmptyView {
         self.init(
             data: .value(data),
-            loading: .placeholder(placeholder),
+            placeholder: .some(placeholder),
             failureRendering: retaining.withoutFailureView,
             content: content,
             failureContent: { _, _ in EmptyView() }
@@ -108,7 +108,7 @@ extension AsyncContent {
     ) {
         self.init(
             data: .value(data),
-            loading: .retained,
+            placeholder: nil,
             failureRendering: retaining.withFailureView,
             content: content,
             failureContent: failure
@@ -128,7 +128,7 @@ extension AsyncContent {
     ) where FailureContent == EmptyView {
         self.init(
             data: .value(data),
-            loading: .retained,
+            placeholder: nil,
             failureRendering: retaining.withoutFailureView,
             content: content,
             failureContent: { _, _ in EmptyView() }
@@ -152,7 +152,7 @@ extension AsyncContent {
     ) {
         self.init(
             data: .optionalValue(data),
-            loading: .placeholder(placeholder),
+            placeholder: .some(placeholder),
             failureRendering: retaining.withFailureView,
             content: content,
             failureContent: failure
@@ -174,7 +174,7 @@ extension AsyncContent {
     ) where FailureContent == EmptyView {
         self.init(
             data: .optionalValue(data),
-            loading: .placeholder(placeholder),
+            placeholder: .some(placeholder),
             failureRendering: retaining.withoutFailureView,
             content: content,
             failureContent: { _, _ in EmptyView() }
@@ -196,7 +196,7 @@ extension AsyncContent {
     ) {
         self.init(
             data: .optionalValue(data),
-            loading: .retained,
+            placeholder: nil,
             failureRendering: retaining.withFailureView,
             content: content,
             failureContent: failure
@@ -216,7 +216,7 @@ extension AsyncContent {
     ) where FailureContent == EmptyView {
         self.init(
             data: .optionalValue(data),
-            loading: .retained,
+            placeholder: nil,
             failureRendering: retaining.withoutFailureView,
             content: content,
             failureContent: { _, _ in EmptyView() }

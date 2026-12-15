@@ -23,23 +23,6 @@
 import Foundation
 import Observation
 
-/// An opaque comparison value for successful-data changes in one ``ViewData`` instance.
-///
-/// After the first read, the revision advances when an available value replaces an unequal
-/// available value, even if a snapshot also reports an error. Changes to availability, phase,
-/// or retry alone leave it unchanged. Equal replacements still retain the new instance.
-///
-/// Values without `Equatable` conformance are treated as changed after their first successful
-/// value. Optional values distinguish unavailable state from an available `nil`. Values from
-/// separate `ViewData` instances always compare unequal.
-///
-/// Use `asyncContentAnimations(phase:content:)` on the container for visible content changes.
-@available(*, deprecated, message: "Use asyncContentAnimations(phase:content:) for presentation updates or compare domain values directly.")
-public struct ViewDataLatestValueRevision: Equatable, Sendable {
-    fileprivate let sourceID: UUID
-    fileprivate let revision: UInt
-}
-
 // Identifies every accepted presentation or builder-input change for one ViewData instance.
 struct ViewDataPresentationRevision: Equatable, Sendable {
     fileprivate let sourceID: UUID
@@ -140,7 +123,6 @@ public final class ViewData<Value> {
         var loadingToken: UInt?
         var retryAction: ViewDataRetryAction?
         let sourceID = UUID()
-        var latestValueRevision: UInt = 0
         var presentationRevision: UInt = 0
 
         // Starting a load leaves the last outcome intact. A silent completion reveals it again.
@@ -163,7 +145,6 @@ public final class ViewData<Value> {
 
     @ObservationIgnored private(set) var untrackedPresentation: Presentation
     @ObservationIgnored private var presentationObservers: [WeakViewDataPresentationObserver] = []
-    @ObservationIgnored private var tracksLatestValueRevision = false
 
     // Public reads observe one coherent snapshot. AsyncContent forwards updates through
     // its own observation so each view keeps its own transaction.
@@ -184,16 +165,6 @@ public final class ViewData<Value> {
     /// represents a successful result whose domain value is absent.
     public var latestValue: ViewDataAvailability<Value> {
         presentation.latestValue
-    }
-
-    /// The current ``ViewDataLatestValueRevision`` for this instance.
-    ///
-    /// The first read establishes the baseline. Only subsequent replacements need equality checks.
-    @available(*, deprecated, message: "Apply asyncContentAnimations(phase:content:) to the container instead of animating latestValueRevision.")
-    public var latestValueRevision: ViewDataLatestValueRevision {
-        tracksLatestValueRevision = true
-        let snapshot = presentation
-        return ViewDataLatestValueRevision(sourceID: snapshot.sourceID, revision: snapshot.latestValueRevision)
     }
 
     var presentationRevision: ViewDataPresentationRevision { presentation.revision }
@@ -281,33 +252,12 @@ extension ViewData {
         updatePresentation { $0.loadingToken = nil }
     }
 
-    private func valuesAreEqual(_ lhs: Value, _ rhs: Value) -> Bool {
-        func compare<EquatableValue: Equatable>(
-            _ lhs: EquatableValue,
-            _ rhs: Any
-        ) -> Bool {
-            guard let rhs = rhs as? EquatableValue else { return false }
-            return lhs == rhs
-        }
-
-        guard let lhs = lhs as? any Equatable else { return false }
-        return compare(lhs, rhs)
-    }
-
     private func updatePresentation(
         replacing value: ViewDataAvailability<Value>? = nil,
         _ update: (inout Presentation) -> Void
     ) {
         var next = untrackedPresentation
-        if let value {
-            if tracksLatestValueRevision,
-               case .available(let previous) = next.latestValue,
-               case .available(let replacement) = value,
-               !valuesAreEqual(previous, replacement) {
-                next.latestValueRevision &+= 1
-            }
-            next.latestValue = value
-        }
+        if let value { next.latestValue = value }
         update(&next)
         next.presentationRevision &+= 1
         let phaseChanged = untrackedPresentation.phase.kind != next.phase.kind

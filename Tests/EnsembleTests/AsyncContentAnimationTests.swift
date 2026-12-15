@@ -29,7 +29,7 @@ import AppKit
 
 @Suite("Hosted async content animation", .serialized)
 struct AsyncContentAnimationTests {
-    @Test("Phase animation is local, leaves initial rendering alone, and does not animate value revisions")
+    @Test("Phase animation is local, leaves initial rendering alone, and does not animate visible content updates")
     func phaseAnimationIsScoped() async throws {
         let fixture = AnimationFixture(phaseAnimation: .snappy)
         let host = makeHost(fixture)
@@ -62,7 +62,7 @@ struct AsyncContentAnimationTests {
             fixture.primary.contains(44, tag: "retained")
                 && fixture.secondary.contains(44, tag: "retained")
         }
-        #expect(fixture.primary.animation(for: 44, tag: "retained") == .snappy)
+        #expect(fixture.primary.animation(for: 44, tag: "retained") == nil)
         #expect(fixture.secondary.animation(for: 44, tag: "retained") == nil)
     }
 
@@ -79,7 +79,7 @@ struct AsyncContentAnimationTests {
 
     // A newly inserted leaf can receive a nil transaction after the container consumes the
     // structural animation. Check native row movement, not only the transaction at the leaf.
-    @Test("List phase changes animate row movement without a List animation modifier",
+    @Test("List phase changes animate row movement with a container modifier",
           arguments: [(false, false, false), (false, false, true),
                       (false, true, false), (false, true, true),
                       (true, false, false), (true, false, true),
@@ -186,7 +186,7 @@ struct AsyncContentAnimationTests {
         #expect(try await !observeMovement(host, marker: marker, from: before))
     }
 
-    @Test("Unwrapping forwards phase changes but does not animate same-phase nil replacement")
+    @Test("Unwrapping animates insertion and removal even across two successes")
     func listOptionalPresentation() async throws {
         let data = ViewData<[Int]?>()
         let marker = ListMovementProbe()
@@ -197,7 +197,7 @@ struct AsyncContentAnimationTests {
                 }
             }
             Section("Unrelated") { ListMovementMarker(probe: marker) }
-        }.phaseAnimation(.snappy))
+        }.asyncContentAnimations(phase: .snappy))
         let window = show(host)
         defer { window.orderOut(nil) }
         try await render(host) { marker.view != nil }
@@ -207,7 +207,7 @@ struct AsyncContentAnimationTests {
         #expect(try await observeMovement(host, marker: marker, from: before))
         before = try #require(marker.position)
         data.set(nil)
-        #expect(try await !observeMovement(host, marker: marker, from: before))
+        #expect(try await observeMovement(host, marker: marker, from: before))
     }
 
     @Test("The local phase transaction preserves custom caller transaction values")
@@ -247,16 +247,18 @@ struct AsyncContentAnimationTests {
         try await render(host) { fixture.inherited.contains(43) }
         #expect(fixture.inherited.animation(for: 43) == nil)
 
-        fixture.data.beginLoading()
-        try await render(host) { fixture.inherited.contains(43, tag: "retained") }
-        #expect(fixture.inherited.animation(for: 43, tag: "retained") == .easeInOut)
+        fixture.data.reset()
+        try await render(host) { fixture.inherited.lastValue == 0 }
+        fixture.data.set(44)
+        try await render(host) { fixture.inherited.contains(44) }
+        #expect(fixture.inherited.animation(for: 44) == .easeInOut)
     }
 
     @Test("The environment default supplies no phase animation")
     func environmentDefault() {
-        #expect(EnvironmentValues().ensemblePhaseAnimation == nil)
+        #expect(EnvironmentValues().ensembleAnimations == nil)
         // The public modifier is available after arbitrary SwiftUI modifiers, not just on AsyncContent.
-        _ = Text("Region").padding().phaseAnimation(.snappy)
+        _ = Text("Region").padding().asyncContentAnimations(phase: .snappy)
     }
 
     @Test("Nested async content inherits configuration and animates its own phase independently")
@@ -270,7 +272,7 @@ struct AsyncContentAnimationTests {
                     ProbeView(value: value, probe: probe)
                 }
             }
-            .phaseAnimation(.snappy)
+            .asyncContentAnimations(phase: .snappy)
         )
         try await render(host) { probe.contains(0) }
         #expect(probe.animation(for: 0) == nil)
@@ -577,16 +579,24 @@ private struct ListAnimationFixture: View {
 
     var body: some View {
         List {
-            AsyncContent(data, loading: usePlaceholder ? .placeholder([1, 2, 3]) : .hidden) { rows, _ in
-                Section("Async") {
-                    ForEach(rows, id: \.self) { id in Text("Row \(id)") }
-                }
-            } failure: { _, _ in
-                Section("Failure") { Text("Failed") }
+            if usePlaceholder {
+                AsyncContent(data, placeholder: [1, 2, 3], content: rows, failure: failure)
+            } else {
+                AsyncContent(data, content: rows, failure: failure)
             }
             Section("Unrelated") { ListMovementMarker(probe: marker) }
         }
-        .phaseAnimation(animation)
+        .asyncContentAnimations(phase: animation)
+    }
+
+    private func rows(_ values: [Int], _: AsyncContentSource) -> some View {
+        Section("Async") {
+            ForEach(values, id: \.self) { id in Text("Row \(id)") }
+        }
+    }
+
+    private func failure(_: any Error, _: ViewDataRetryAction?) -> some View {
+        Section("Failure") { Text("Failed") }
     }
 }
 
@@ -644,6 +654,8 @@ private final class AnimationProbe {
         samples.append((value, tag, transaction.animation, transaction[CallerTransactionKey.self]))
     }
 
+    var lastValue: Int? { samples.last?.value }
+
     func contains(_ value: Int, tag: String? = nil) -> Bool {
         samples.contains { $0.value == value && (tag == nil || $0.tag == tag) }
     }
@@ -669,24 +681,23 @@ private struct AnimationFixture: View {
     let inherited = AnimationProbe()
     let siblingProbe = AnimationProbe()
     let phaseAnimation: Animation?
-    var usesPlaceholder = true
     var ancestorAnimation: Animation? = .linear
 
     var body: some View {
         VStack {
-            AsyncContent(data, loading: usesPlaceholder ? .placeholder(0) : .hidden) { value, source in
+            AsyncContent(data, placeholder: 0) { value, source in
                 ProbeView(value: value, tag: String(describing: source), probe: primary)
             } failure: { _, _ in
                 ProbeView(value: -1, probe: primary)
             }
-            .phaseAnimation(phaseAnimation)
+            .asyncContentAnimations(phase: phaseAnimation)
 
-            AsyncContent(data, loading: usesPlaceholder ? .placeholder(0) : .hidden) { value, source in
+            AsyncContent(data, placeholder: 0) { value, source in
                 ProbeView(value: value, tag: String(describing: source), probe: secondary)
             } failure: { _, _ in
                 ProbeView(value: -1, probe: secondary)
             }
-            .phaseAnimation(nil)
+            .asyncContentAnimations(phase: nil)
 
             VStack {
                 AsyncContent(data, placeholder: 0) { value, source in
@@ -698,7 +709,7 @@ private struct AnimationFixture: View {
                 ProbeView(value: value, probe: siblingProbe)
             }
         }
-        .phaseAnimation(ancestorAnimation)
+        .asyncContentAnimations(phase: ancestorAnimation)
     }
 }
 
