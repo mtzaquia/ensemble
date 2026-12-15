@@ -336,7 +336,7 @@ struct LoadableSourceTests {
         #expect(model.data.latestValue == .available(42))
         #expect(source.reads == 1)
         let observation = AsyncContentObservation()
-        observation.bind(to: data, animation: nil)
+        observation.bind(to: .value(data), animation: nil)
         let baseline = observation.revision
         source.onLoad = {
             #expect(data.phase.kind == .loading)
@@ -401,7 +401,7 @@ struct LoadableSourceTests {
         let data = model.data
         await data.reload()
         let observation = AsyncContentObservation()
-        observation.bind(to: data, animation: nil)
+        observation.bind(to: .value(data), animation: nil)
         let seed = data.latestValueRevision
         let token = data.beginLoading()
         let baseline = observation.revision
@@ -489,7 +489,7 @@ struct LoadableSourceTests {
         let data = model.filtered
         await data.reload()
         let observation = AsyncContentObservation()
-        observation.bind(to: data, animation: nil)
+        observation.bind(to: .value(data), animation: nil)
         let baseline = observation.revision
         try await observeChange(in: data) {
             model.numbers.continuation.yield(-1)

@@ -153,7 +153,7 @@ struct AsyncContentTests {
     func bodyObservesPresentation() {
         let data = ViewData(.available(1))
         let content = AsyncContentObservation()
-        content.bind(to: data, animation: nil)
+        content.bind(to: .value(data), animation: nil)
         let observation = ObservationCounter()
 
         observation.track {
@@ -170,12 +170,12 @@ struct AsyncContentTests {
         let first = ViewData(.available(1))
         let second = ViewData(.available(2))
         let observation = AsyncContentObservation()
-        observation.bind(to: first, animation: .snappy)
-        observation.bind(to: first, animation: nil)
+        observation.bind(to: .value(first), animation: .snappy)
+        observation.bind(to: .value(first), animation: nil)
         first.set(3)
         #expect(observation.revision == 1)
 
-        observation.bind(to: second, animation: .snappy)
+        observation.bind(to: .value(second), animation: .snappy)
         first.reset()
         #expect(observation.revision == 1)
         second.reset()
@@ -189,7 +189,7 @@ struct AsyncContentTests {
         do {
             let data = ViewData(.available(1))
             weakData = data
-            observation.bind(to: data, animation: nil)
+            observation.bind(to: .value(data), animation: nil)
         }
         #expect(weakData == nil)
 
@@ -198,10 +198,62 @@ struct AsyncContentTests {
         do {
             let temporary = AsyncContentObservation()
             weakObservation = temporary
-            temporary.bind(to: data, animation: nil)
+            temporary.bind(to: .value(data), animation: nil)
         }
         #expect(weakObservation == nil)
         data.reset()
+    }
+
+    @Test("The animation reader distinguishes a successful nil from an unwrapped nil")
+    func animationProjection() throws {
+        let data = ViewData<Int?>(.available(nil))
+        let direct = AsyncContentData.value(data).makeAnimationReader()
+        let unwrapped = AsyncContentData.optionalValue(data).makeAnimationReader()
+        let animations = AsyncContentAnimations(phase: .default, content: .linear)
+        let retained = try #require(AsyncContentAnimationSelection(
+            animations, shown: .content, loading: .placeholder(0), failure: .retainedOrFailure
+        ))
+        let replacing = try #require(AsyncContentAnimationSelection(
+            animations, shown: .content, loading: .placeholder(0), failure: .failureContent
+        ))
+
+        #expect(direct(retained) == .content)
+        #expect(unwrapped(retained) == .hidden)
+        data.beginLoading()
+        #expect(direct(retained) == .content)
+        #expect(unwrapped(retained) == .placeholder)
+        data.replace(value: .available(2), error: TestError.expected)
+        #expect(unwrapped(retained) == .content)
+        #expect(unwrapped(replacing) == .failure)
+        data.beginLoading()
+        #expect(unwrapped(replacing) == .failure)
+        data.reset()
+        #expect(unwrapped(retained) == .placeholder)
+    }
+
+    @Test("Animated observation retains neither the source nor its placeholder")
+    func animationLifetime() {
+        final class Payload {}
+        let observation = AsyncContentObservation()
+        weak var weakData: ViewData<Payload>?
+        weak var weakPlaceholder: Payload?
+        do {
+            let data = ViewData<Payload>()
+            let placeholder = Payload()
+            weakData = data
+            weakPlaceholder = placeholder
+            observation.bind(
+                to: .value(data), animation: nil,
+                selection: AsyncContentAnimationSelection(
+                    .init(phase: .default, content: nil), shown: .placeholder,
+                    loading: .placeholder(placeholder), failure: .retainedOrHidden
+                )
+            )
+            data.set(Payload())
+        }
+        #expect(weakData == nil)
+        #expect(weakPlaceholder == nil)
+        #expect(observation.revision == 1)
     }
 
     @Test("AsyncContent resolves the current presentation")

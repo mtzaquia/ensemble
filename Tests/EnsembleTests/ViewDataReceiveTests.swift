@@ -79,7 +79,7 @@ struct ViewDataReceiveTests {
         #expect(await eventually { data.latestValue == .available(10) })
         let sink = try #require(oldSink)
         let observation = AsyncContentObservation()
-        observation.bind(to: data, animation: nil)
+        observation.bind(to: .value(data), animation: nil)
         sink.replace(value: .available(11), error: AdaptedFailure.offline)
         #expect(data.phase.kind == .failure)
         #expect(data.latestValue == .available(11))

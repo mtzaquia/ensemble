@@ -376,6 +376,38 @@ struct AsyncContentAnimationTests {
         #expect(try await observeMovement(host, marker: marker, from: before) == phase)
     }
 
+    @Test("Animated observation follows a new source and live animation choices")
+    func rebindAnimatedContent() async throws {
+        let first = ViewData<Int?>()
+        let second = ViewData<Int?>(.available(1))
+        let probe = AnimationProbe()
+        func view(_ data: ViewData<Int?>, _ animation: Animation?) -> some View {
+            AsyncContent(unwrapping: data, placeholder: 0) { value, _ in
+                ProbeView(value: value, probe: probe)
+            }
+            .asyncContentAnimations(phase: animation == nil ? nil : .linear, content: animation)
+        }
+
+        let host = makeHost(view(first, .snappy))
+        try await render(host) { probe.contains(0) }
+        host.rootView = view(second, .snappy)
+        try await render(host) { probe.contains(1) }
+        second.set(2)
+        try await render(host) { probe.contains(2) }
+        #expect(probe.animation(for: 2) == .snappy)
+
+        host.rootView = view(second, nil)
+        host.layoutSubtreeIfNeeded()
+        second.set(3)
+        try await render(host) { probe.contains(3) }
+        #expect(probe.animation(for: 3) == nil)
+        host.rootView = view(second, .easeInOut)
+        host.layoutSubtreeIfNeeded()
+        second.set(4)
+        try await render(host) { probe.contains(4) }
+        #expect(probe.animation(for: 4) == .easeInOut)
+    }
+
     @Test("A list can animate stable row moves and leave another region immediate")
     func listReorder() async throws {
         let first = ViewData(.available([1, 2, 3]))

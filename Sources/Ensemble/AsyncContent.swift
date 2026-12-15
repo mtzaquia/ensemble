@@ -196,28 +196,26 @@ enum AsyncContentData<Value> {
         }
     }
 
-    // Resolve the next branch using exactly the same policies as the renderer. Capture only
-    // the policies and a weak data reference, never the view, its builders or a previous value.
-    func animationSelection(
-        _ animations: AsyncContentAnimations,
-        from shown: AsyncContentRenderingKind,
-        loadingPolicy: AsyncContentLoadingPolicy<Value>,
-        failureRendering: AsyncContentFailureRendering
-    ) -> AsyncContentAnimationSelection? {
-        guard animations.phase != nil || animations.content != nil else { return nil }
-        func selection<Input>(
-            for data: ViewData<Input>, project: @escaping (Input) -> Value?
-        ) -> AsyncContentAnimationSelection {
-            AsyncContentAnimationSelection(animations: animations, shown: shown) { [weak data] in
-                data?.untrackedPresentation.asyncContentPresentation(
-                    loadingPolicy: loadingPolicy, failureRendering: failureRendering, project: project
-                ).rendering.kind ?? .hidden
-            }
-        }
-
+    // One reader per binding. Capture the source weakly and keep the value and the
+    // placeholder out of the animation path, including when Value is itself optional.
+    func makeAnimationReader() -> AsyncContentObservation.AnimationReader {
         switch self {
-        case .value(let data): return selection(for: data) { .some($0) }
-        case .optionalValue(let data): return selection(for: data) { $0 }
+        case .value(let data):
+            return { [weak data] selection in
+                guard let data else { return .hidden }
+                return data.untrackedPresentation.asyncContentPresentation(
+                    loadingPolicy: selection.loading, failureRendering: selection.failure,
+                    project: { _ in () }
+                ).rendering.kind
+            }
+        case .optionalValue(let data):
+            return { [weak data] selection in
+                guard let data else { return .hidden }
+                return data.untrackedPresentation.asyncContentPresentation(
+                    loadingPolicy: selection.loading, failureRendering: selection.failure,
+                    project: { $0.map { _ in () } }
+                ).rendering.kind
+            }
         }
     }
 }
@@ -268,12 +266,10 @@ public struct AsyncContent<Value, Content: View, FailureContent: View>: View {
         let snapshot = presentation
         let lifecycleAnimation = animations == nil ? legacyAnimation : nil
         let _ = observation.bind(
-            to: data.presentationSource,
-            animation: lifecycleAnimation,
-            selection: animations.flatMap { animations in
-                data.animationSelection(
-                    animations, from: snapshot.rendering.kind,
-                    loadingPolicy: loadingPolicy, failureRendering: failureRendering
+            to: data, animation: lifecycleAnimation,
+            selection: animations.flatMap {
+                AsyncContentAnimationSelection(
+                    $0, shown: snapshot.rendering.kind, loading: loadingPolicy, failure: failureRendering
                 )
             }
         )
@@ -459,27 +455,41 @@ func applyAsyncContentAnimation(
 // Rendering remains a direct snapshot read: no onChange feedback loop or mirrored rendering state.
 @Observable
 final class AsyncContentObservation: ViewDataPresentationObserver {
+    typealias AnimationReader = (AsyncContentAnimationSelection) -> AsyncContentRenderingKind
+
     var revision: UInt = 0
     @ObservationIgnored private weak var source: (any ViewDataPresentationSource)?
     @ObservationIgnored private var animation: Animation?
     @ObservationIgnored private var selection: AsyncContentAnimationSelection?
+    @ObservationIgnored private var reader: AnimationReader?
 
-    func bind(
-        to source: any ViewDataPresentationSource,
+    func bind<Value>(
+        to data: AsyncContentData<Value>,
         animation: Animation?,
         selection: AsyncContentAnimationSelection? = nil
     ) {
+        let source = data.presentationSource
         if self.source !== source {
             self.source?.removePresentationObserver(self)
             self.source = source
             source.addPresentationObserver(self)
+            reader = nil
         }
         self.animation = animation
-        self.selection = selection
+        // Reuse only the source projection. Policies, animation choices and the last
+        // rendered branch can change independently of the source on any render.
+        if let selection {
+            if reader == nil { reader = data.makeAnimationReader() }
+            self.selection = selection
+        } else if self.selection != nil {
+            self.selection = nil
+            reader = nil
+        }
     }
 
     func viewDataDidUpdate(phaseChanged: Bool, valueWritten: Bool) {
-        if let requested = selection?.animation(phaseChanged: phaseChanged, valueWritten: valueWritten) {
+        if phaseChanged || valueWritten, let selection, let reader,
+           let requested = selection.animation(for: reader(selection), phaseChanged: phaseChanged) {
             withTransaction(\.asyncContentAnimation, requested) {
                 revision &+= 1
             }
@@ -497,11 +507,28 @@ final class AsyncContentObservation: ViewDataPresentationObserver {
 struct AsyncContentAnimationSelection {
     let animations: AsyncContentAnimations
     let shown: AsyncContentRenderingKind
-    let resolve: () -> AsyncContentRenderingKind
+    let loading: AsyncContentLoadingPolicy<Void>
+    let failure: AsyncContentFailureRendering
 
-    func animation(phaseChanged: Bool, valueWritten: Bool) -> Animation? {
-        guard phaseChanged || valueWritten else { return nil }
-        let next = resolve()
+    init?<Value>(
+        _ animations: AsyncContentAnimations,
+        shown: AsyncContentRenderingKind,
+        loading: AsyncContentLoadingPolicy<Value>,
+        failure: AsyncContentFailureRendering
+    ) {
+        guard animations.phase != nil || animations.content != nil else { return nil }
+        self.animations = animations
+        self.shown = shown
+        // Only the presence of a placeholder affects which branch renders.
+        self.loading = switch loading {
+        case .hidden: .hidden
+        case .retained: .retained
+        case .placeholder: .placeholder(())
+        }
+        self.failure = failure
+    }
+
+    func animation(for next: AsyncContentRenderingKind, phaseChanged: Bool) -> Animation? {
         if shown != next { return animations.phase }
         // List can use the first transaction when loading and success arrive in one turn.
         // Prepare retained rows for changes and an empty or placeholder region for insertion.
@@ -553,6 +580,9 @@ private struct AsyncContentRenderer<Value, Content: View, FailureContent: View>:
 }
 
 private extension ViewData.Presentation {
+    // Specialize the presence-only projection at the call site. Animation readers need just
+    // the rendering kind, so the optimizer can discard the revision and projected payload.
+    @inline(__always)
     func asyncContentPresentation<Output>(
         loadingPolicy: AsyncContentLoadingPolicy<Output>,
         failureRendering: AsyncContentFailureRendering,
