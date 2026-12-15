@@ -163,6 +163,7 @@ public final class ViewData<Value> {
 
     @ObservationIgnored private var rawPresentation: Presentation
     @ObservationIgnored private var presentationObservers: [WeakViewDataPresentationObserver] = []
+    @ObservationIgnored private var tracksLatestValueRevision = false
 
     // All public presentation reads still share one Observation key. AsyncContent's adapter reads
     // the untracked snapshot instead, so a raw update cannot overwrite its local transaction.
@@ -195,8 +196,11 @@ public final class ViewData<Value> {
     }
 
     /// The current ``ViewDataLatestValueRevision`` for this instance.
+    ///
+    /// The first read establishes the baseline. Only subsequent replacements need equality checks.
     public var latestValueRevision: ViewDataLatestValueRevision {
-        presentation.latestValueRevision
+        tracksLatestValueRevision = true
+        return presentation.latestValueRevision
     }
 
     var presentationRevision: ViewDataPresentationRevision {
@@ -336,7 +340,7 @@ extension ViewData {
     }
 
     private func shouldAdvanceLatestValueRevision(for value: Value) -> Bool {
-        guard case .available(let latestValue) = presentation.latestValue else { return false }
+        guard tracksLatestValueRevision, case .available(let latestValue) = presentation.latestValue else { return false }
         return valuesAreEqual(latestValue, value) == false
     }
 

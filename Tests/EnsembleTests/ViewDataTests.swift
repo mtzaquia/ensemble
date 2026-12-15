@@ -156,6 +156,41 @@ struct ViewDataTests {
         #expect(data.latestValue == .unavailable)
     }
 
+    @Test("Only reading latestValueRevision enables equality checks on subsequent replacements")
+    func deferredRevisionComparison() {
+        nonisolated final class Value: Equatable {
+            let id: Int
+            var comparisons = 0
+
+            init(_ id: Int) { self.id = id }
+
+            static func == (lhs: Value, rhs: Value) -> Bool {
+                lhs.comparisons += 1
+                return lhs.id == rhs.id
+            }
+        }
+
+        let first = Value(1)
+        let second = Value(2)
+        let data = ViewData(.available(first))
+        _ = data.latestValue
+        _ = data.phase
+        _ = data.presentationRevision
+        data.set(second)
+        #expect(first.comparisons == 0)
+
+        let baseline = data.latestValueRevision
+        #expect(second.comparisons == 0)
+        let equivalent = Value(2)
+        data.set(equivalent)
+        #expect(second.comparisons == 1)
+        #expect(data.latestValueRevision == baseline)
+
+        data.set(Value(3))
+        #expect(equivalent.comparisons == 1)
+        #expect(data.latestValueRevision != baseline)
+    }
+
     @Test("Unequal replacements advance while successful, loading, or failed")
     func unequalReplacementsAdvanceRevision() {
         let data = ViewData(.available(1))

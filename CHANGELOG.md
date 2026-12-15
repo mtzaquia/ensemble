@@ -1,5 +1,9 @@
 # Release notes
 
+## Unreleased
+
+- Defer value comparisons until the first read of `latestValueRevision`.
+
 ## v3.1.0
 
 - Loadable sources can implement `viewDataReceive(_:into:)` to apply multiple presentation
