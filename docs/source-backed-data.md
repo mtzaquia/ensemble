@@ -7,6 +7,14 @@ selects when to rebind. This guide describes the v3 development branch.
 
 ## Declare the source once
 
+| What you have | What to pass to `@ViewDataSource` |
+| --- | --- |
+| A stream of Swift `Result` values | `make:` returns the stream. |
+| A stream of custom events | `make:` returns the stream and `receive:` applies each event to the sink. |
+| A `ViewDataProducer` that owns its cache, stream, and loading policy | `updates:` returns the producer. |
+
+Any of these can use `id:` to select a new source when an `Equatable` input changes.
+
 ```swift
 @MainActor
 @Observable
@@ -15,9 +23,9 @@ final class EntriesModel {
   var selectedFilter = EntryFilter.all
 
   @ViewDataSource(
-    id: \.selectedFilter,
-    initial: { (model: Self) in model.repository.cachedAvailability },
-    make: { model in model.repository.values(for: model.selectedFilter) },
+    id: \Self.selectedFilter,
+    initial: { $0.repository.cachedAvailability },
+    make: { $0.repository.values(for: $0.selectedFilter) },
     refresh: { model, _ in await model.repository.reload(for: model.selectedFilter) }
   )
   @ObservationIgnored
@@ -33,9 +41,10 @@ The declaration is the source configuration. The property must be a `var` explic
 `ViewData<Value>` on a main-actor class, with no property initializer. It becomes get-only; readers
 always receive the same instance.
 
-Use `(model: Self)` on `initial` or `make`; Swift infers the other callbacks' owner type, including
-in generic models. Callbacks must be inline closures. The macro diagnoses direct instance `self`
-and `super` captures; use the supplied parameter. Helpers and returned sequences remain responsible
+Writing `\Self.selectedFilter` gives Swift the model type for every callback. If you omit `id:`
+or use `\.selectedFilter`, write `(model: Self)` on `initial:`, `make:`, or `updates:`.
+Use inline closures and access the model through the supplied parameter. The macro diagnoses
+direct instance `self` and `super` captures. Helpers and returned sequences remain responsible
 for their own captures and cooperative cancellation.
 
 In an `@Observable` model, put `@ObservationIgnored` after `@ViewDataSource` to prevent competing
@@ -74,112 +83,147 @@ The factory returns that producer for Ensemble to keep for the selected identity
 
 ```swift
 @ViewDataSource(
-  id: \.cardID,
-  updates: { (model: Self) in model.purchases(for: model.cardID) }
+  id: \Self.cardID,
+  updates: { $0.purchases(for: $0.cardID) }
 )
 @ObservationIgnored
 var purchases: ViewData<[Purchase]>
 ```
 
-Omit `id` for a fixed producer. A `ViewDataLoadableSource<Value>` provides its already-held
-`availability`, a sequence through `viewDataUpdates()`, and `viewDataLoad(_:)`. Each subscription
-needs an independent iterator. Ensemble creates the iterator before requesting work. A producer
-that registers asynchronously should buffer or replay updates until the subscription is ready.
-
-| Moment | Behavior |
-| --- | --- |
-| First property read | Create the producer and read its availability once. The producer stays dormant. |
-| Connection | `AsyncContent`, `connect()`, or a first `reload()` subscribes and requests `.initial`. |
-| Bare reload | Join an in-flight initial request, or await `.reload(.automatic)` on the current producer. |
-| Reload with a reason | Subscribe if needed and request `.reload(reason)`, including when this is the first request or an initial request is already in flight. |
-| Failure retry | Request `.reload(.userInitiated)` on the current producer, including when the initial request is still in flight. |
-| Completed subscription | A new reload or retry creates another iterator on the same producer before loading. |
-| Identity change | For a connected source, cancel old work, create the new producer, apply its availability, subscribe, and request `.initial`. A dormant source resolves the current identity at connection. |
-| Owner release | Cancel the subscription and all in-flight loads. Late outcomes and old sinks are ignored. |
-
-The new identity's cached value is more appropriate than the previous identity's retained
-success. An unavailable seed clears that success. `initial:` belongs to the `make:`
-initializer. The `updates:` initializer always seeds from the producer.
-
-Ensemble calls the producer's `viewDataReceive(_:into:)` for each accepted element. The default
-applies `viewDataUpdate(for:)`. A success replaces the value, a failure preserves the latest
-successful value, and a reset clears presentation. Reload returns when the producer's load
-returns, and streamed results may still arrive afterward.
-
-### Present a retained value after a failed refresh
-
-Implement `viewDataReceive(_:into:)` when a native element carries both a retained value
-and a refresh error. Apply the value first, then the failure. The implementation below
-uses the source's `viewDataUpdate(for:)` for ordinary results and resets.
+Omit `id` for a fixed producer. In this checkout, a store that publishes values or Swift
+`Result`s can conform to `ViewDataProducer` with three members.
 
 ```swift
-@MainActor
-func viewDataReceive(_ element: PurchaseUpdate, into sink: ViewDataSink<[Purchase]>) {
-  switch element {
-  case .refreshFailed(let retainedPurchases, let error):
-    sink.receive(.result(.success(retainedPurchases)))
-    sink.receive(.result(.failure(error)))
-  default:
-    sink.receive(viewDataUpdate(for: element))
+extension PurchaseStore: ViewDataProducer {
+  var availability: ViewDataAvailability<[Purchase]> { cachedPurchases }
+
+  func viewDataUpdates() -> AsyncStream<Result<[Purchase], StoreError>> {
+    updates()
+  }
+
+  func viewDataLoad(_ request: ViewDataLoadRequest) async {
+    await loadPurchases(request)
   }
 }
 ```
 
-Each sink call applies synchronously and publishes its own change. At the end of those two
-calls, `latestValue` contains the retained purchases and `phase` is `.failure`. A sink from
-a replaced or cancelled connection ignores further calls.
+Each subscription needs an independent iterator. If the producer is itself an `AsyncSequence`,
+Ensemble supplies `viewDataUpdates()` by returning `self`. Ensemble creates the iterator before
+requesting work. Buffer or replay updates if subscription registration is asynchronous.
 
-The deprecated `receive:` argument on `updates:` declarations is ignored. Move element
-handling to the producer's `viewDataReceive(_:into:)`. Derive presentation state from
-`latestValue` and `phase`, and handle effects tied to individual events in the producer or model.
+See the [loadable sources sample](../SampleApp/README.md#loadable-sources) for a complete
+producer with a typed `Result` stream.
 
-### Adapt a third-party producer
+### Producer lifetime
 
-Put the conformance in one app integration file that imports both libraries. The associated
-sequence can have its own element type. An existing `AsyncSequence` can use the default
-`viewDataUpdates()` implementation that returns `self`. Producers whose elements already
-have type `ViewDataUpdate<Value>` also get a default implementation of `viewDataUpdate(for:)`.
+| Moment | Behavior |
+| --- | --- |
+| First property read | Create the producer and display its cached availability. The producer stays dormant. |
+| Connection | `AsyncContent`, `connect()`, or a first `reload()` subscribes, checks the current cache, and requests `.initial`. |
+| Bare reload | Join an in-flight initial request, or await `.reload(.automatic)` on the current producer. |
+| Reload with a reason | Subscribe if needed and request `.reload(reason)`, including when this is the first request or an initial request is already in flight. |
+| Failure retry | Request `.reload(.userInitiated)` on the current producer, including when the initial request is still in flight. |
+| Completed subscription | A new reload or retry creates another iterator on the same producer before loading. |
+| Identity change | Cancel old work, select the new producer, seed, and subscribe. Start `.initial` unless a reload with a reason triggered the switch. A dormant source resolves its identity at connection. |
+| Owner release | Cancel the subscription and all in-flight loads. Late outcomes and old sinks are ignored. |
+
+Keep `availability` cheap and current. A cache can change while the model is dormant, even if
+the stream only sends future changes. After creating the first iterator, Ensemble reads the
+cache again and applies it in the same update that starts loading. A cleared cache drops the
+old value. An available optional `nil` stays available.
+
+Later reloads and retries rely on the stream. A change of identity creates a producer at
+connection time and reads its cache once. The deprecated `ViewDataLoadableSource` keeps its
+original one-read behavior. For `make:` sources, `initial:` still runs only on first access.
+
+Reload returns when the load action returns. Streamed results may arrive afterward.
+
+### Handle updates
+
+| Stream element | Default behavior |
+| --- | --- |
+| `Value` | Present the new value as a success, including an available optional `nil`. |
+| `Result<Value, Failure>` | Present a success or report an error while keeping the previous value. |
+| `ViewDataChange<Value>` | Apply a `.result`, replace availability and error together with `.snapshot`, or clear both with `.reset`. |
+
+For other events, implement `viewDataReceive(_:into:)`. For example, a failed refresh can
+deliver updated purchases and an error together. One call publishes both without an intermediate
+success.
+
+```swift
+func viewDataReceive(_ update: PurchaseUpdate, into sink: ViewDataSink<[Purchase]>) {
+  sink.replace(value: update.availability, error: update.error)
+}
+```
+
+A snapshot with `.unavailable` clears the previous value even when it reports an error.
+Use `sink.receive(result)` for incremental updates and `sink.reset()` to clear the presentation.
+The receiver can also override a default, skip an element by returning early, or send several
+independent changes. Each call publishes separately. Obsolete sinks ignore further calls.
+
+### Migrate a v3.1 producer
+
+1. Change `ViewDataLoadableSource` to `ViewDataProducer`. Keep the same `updates:` declaration.
+2. Remove `viewDataUpdate(for:)`. For a custom mapping, move its logic into
+   `viewDataReceive(_:into:)`. If you already implement that receiver, keep it.
+3. For a `ViewDataUpdate` stream, switch to `ViewDataChange`. Existing `.result` and `.reset`
+   emissions carry over. Handle `.snapshot` in exhaustive switches and use `sink.apply(change)`
+   to forward a change. The deprecated enum still has its two original cases.
+
+Remove any deprecated `receive:` argument on `updates:` declarations. Ensemble ignores it.
+The `receive:` adapter for `make:` declarations still works.
+
+### Adapt Continuum
+
+One app-local adapter can wrap a Continuum 3.0.0-beta.5 bucket, selected partition, or composition.
+Ensemble has no dependency on Continuum.
 
 ```swift
 import Continuum
 import Ensemble
 
-extension Composition: @retroactive ViewDataLoadableSource {
-  public var availability: ViewDataAvailability<Output> {
-    if case .result(.success(let value)) = latest { return .available(value) }
-    return .unavailable
-  }
+struct ContinuumProducer<Value: Sendable>: ViewDataProducer, AsyncSequence {
+    typealias Element = Update<Value>
+    let source: any Source<Value>
 
-  public func viewDataUpdate(for element: Element) -> ViewDataUpdate<Output> {
-    switch element {
-    case .result(let result): .result(result)
-    case .reset: .reset
-    }
-  }
+    @MainActor var availability: ViewDataAvailability<Value> { map(source.value) }
 
-  public func viewDataLoad(_ request: ViewDataLoadRequest) async {
-    let policy: LoadPolicy = switch request {
-    case .initial, .reload(.automatic): .cached
-    case .reload(.userInitiated): .cachedThenRemote
+    nonisolated func makeAsyncIterator() -> AsyncStream<Element>.Iterator {
+        source.makeAsyncIterator()
     }
-    await load(using: policy)
-  }
+
+    @MainActor func viewDataReceive(_ element: Element, into sink: ViewDataSink<Value>) {
+        sink.replace(value: map(element.value), error: element.error)
+    }
+
+    @MainActor func viewDataLoad(_ request: ViewDataLoadRequest) async {
+        await source.load()
+    }
+
+    private func map(_ value: Availability<Value>) -> ViewDataAvailability<Value> {
+        switch value {
+        case .available(let value): .available(value)
+        case .unavailable: .unavailable
+        }
+    }
 }
 ```
 
-This conformance covers every `Composition<Output>`. The policy choice is app-owned.
-Continuum forwards the policy to the composition's inputs. With `staleAfter` configured,
-automatic refreshes can validate stale snapshots remotely while reusing fresh ones.
-In this example, user-initiated refreshes request remote data through `.cachedThenRemote`,
-which can share in-flight work.
-A Continuum `BucketPartition` can use the same pattern with `Space.Snapshot` and its
-throwing `load(using:)`, which reports outcomes through observation. An unpartitioned
-`Bucket` can supply its own snapshot directly. For a partitioned bucket, return the selected
-partition and include its key in `id`. Declare each retroactive conformance only once across the
-app and its dependencies. [Swift Evolution SE-0364](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0364-retroactive-conformance-warning.md)
+Return the wrapper from the model. Include the partition key in `id` when the selected partition
+can change.
 
-See the [loadable sources sample](../SampleApp/README.md#loadable-sources) for a producer
-implemented entirely in the SampleApp.
+```swift
+@ViewDataSource(updates: { (model: Self) in ContinuumProducer(source: model.entries) })
+@ObservationIgnored
+var data: ViewData<[Entry]>
+```
+
+This adapter uses the source's default load policy for every request. Switch on `request` in
+`viewDataLoad(_:)` if a user refresh should request different work.
+
+If a bucket resets before connection, the second cache read clears the old value even when the
+bucket has no update to replay. As with any asynchronously registered stream, the producer
+remains responsible for changes between iterator creation and registration.
 
 ## Rebind through connection identity
 
@@ -199,8 +243,8 @@ replacement connection on the main actor. Identity is checked before accepting s
 sinks, retries, or reloads. Several synchronous changes can coalesce into one replacement.
 
 `make` runs untracked, including synchronous reads and nested observation inside third-party
-producers. Reads in `initial`, `refresh`, `receive`, `viewDataReceive`, and asynchronous iteration do not become
-connection dependencies either. With no `id`, there is no automatic rebinding. Cold reloads and
+producers. Reads in `initial`, `refresh`, `receive`, `viewDataReceive`, and
+asynchronous iteration do not become connection dependencies either. With no `id`, there is no automatic rebinding. Cold reloads and
 retries invoke the latest factory; hot ones refresh the existing subscription, reconnecting if it
 has completed.
 

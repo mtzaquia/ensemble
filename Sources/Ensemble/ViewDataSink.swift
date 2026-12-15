@@ -26,18 +26,23 @@
 /// Its actions are ignored after source inputs change or the connection is cancelled.
 @MainActor
 public struct ViewDataSink<Value> {
-    enum Action {
-        case value(Value)
-        case failure(any Error)
-        case reset
+    private let deliver: @MainActor (ViewDataChange<Value>) -> Void
+
+    init(apply: @escaping @MainActor (ViewDataChange<Value>) -> Void) {
+        self.deliver = apply
     }
 
-    private let apply: @MainActor (Action) -> Void
+    /// Applies one change synchronously if this connection is still current.
+    public func apply(_ change: ViewDataChange<Value>) {
+        deliver(change)
+    }
 
-    init(
-        apply: @escaping @MainActor (Action) -> Void
-    ) {
-        self.apply = apply
+    /// Replaces the value and error in one presentation change.
+    ///
+    /// An unavailable value clears any previous success. With no error, the resulting phase
+    /// is empty or successful according to availability. An error always enters failure.
+    public func replace(value: ViewDataAvailability<Value>, error: (any Error)?) {
+        apply(.snapshot(value: value, error: error))
     }
 
     /// Applies a success or failure without ending the binding.
@@ -48,14 +53,13 @@ public struct ViewDataSink<Value> {
     /// - Parameter result: The accepted result to apply.
     public func receive<Failure: Error>(_ result: Result<Value, Failure>) {
         switch result {
-        case .success(let value):
-            apply(.value(value))
-        case .failure(let error):
-            apply(.failure(error))
+        case .success(let value): apply(.result(.success(value)))
+        case .failure(let error): apply(.result(.failure(error)))
         }
     }
 
     /// Applies a loadable source's result or reset.
+    @available(*, deprecated, message: "Use apply(_:) with ViewDataChange.")
     public func receive(_ update: ViewDataUpdate<Value>) {
         switch update {
         case .result(let result): receive(result)

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `ViewDataProducer` accepts streams of values, Swift `Result`, or `ViewDataChange` directly.
+  Implement `viewDataReceive(_:into:)` for custom events. Use `sink.replace(value:error:)`
+  to publish a snapshot and refresh error in one update.
+- Modern producers refresh a dormant seed when they connect, including caches cleared before
+  subscription. Later reloads consume the stream without reading the seed again.
+- Deprecated `ViewDataLoadableSource`, `ViewDataUpdate`, and `ViewDataSink.receive(_:)` for that enum.
+  See [migrating a v3.1 producer](docs/source-backed-data.md#migrate-a-v31-producer).
 - Ignore queued retries after a connection changes. Disabling reload preserves hot and cold startup.
 - Defer value comparisons until the first read of `latestValueRevision`.
 

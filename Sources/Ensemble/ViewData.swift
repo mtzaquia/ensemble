@@ -25,10 +25,9 @@ import Observation
 
 /// An opaque comparison value for successful-data changes in one ``ViewData`` instance.
 ///
-/// The value advances when an available successful value is replaced by an unequal successful
-/// value. The first success, the first success after ``ViewData/reset()``, lifecycle changes,
-/// failures, retry changes, and equal replacements do not advance it. Equal replacements still
-/// retain the newly supplied instance.
+/// After the first read, the revision advances when an available value replaces an unequal
+/// available value, even if a snapshot also reports an error. Changes to availability, phase,
+/// or retry alone leave it unchanged. Equal replacements still retain the new instance.
 ///
 /// Values without `Equatable` conformance are treated as changed after their first successful
 /// value. Optional values distinguish unavailable state from an available `nil`. Values from
@@ -76,8 +75,7 @@ private struct WeakViewDataPresentationObserver {
 /// Availability is independent of ``ViewData/phase``. Loading and failure can retain an available
 /// value, and an optional value can be available even when its successful result is `nil`.
 public enum ViewDataAvailability<Value> {
-    /// No successful value has been supplied, or the retained value was removed by
-    /// ``ViewData/reset()``.
+    /// There is no retained value.
     case unavailable
 
     /// A successful value has been supplied and retained.
@@ -90,8 +88,8 @@ extension ViewDataAvailability: Sendable where Value: Sendable {}
 
 /// Observable presentation state for an initial value, a managed source, or one-shot loads.
 ///
-/// `ViewData` retains its latest successful value while loading or failed. A view can present that
-/// retained value without requiring the source to emit it again.
+/// Loading and failed results retain the latest successful value. A source snapshot replaces
+/// the retained value and error together.
 /// `@ViewDataSource` declares a source that connects through `AsyncContent` or ``connect()`` and
 /// lives with its model. An optional identity key path controls automatic rebinding.
 ///
@@ -133,6 +131,17 @@ public final class ViewData<Value> {
         ///
         /// A subsequent successful update recovers the state without requiring a new binding.
         case failure(any Error)
+
+        fileprivate init(value: ViewDataAvailability<Value>, error: (any Error)? = nil) {
+            if let error {
+                self = .failure(error)
+            } else {
+                switch value {
+                case .unavailable: self = .empty
+                case .available: self = .success
+                }
+            }
+        }
 
         /// The case-only identity of this phase, without its associated error.
         public var kind: Kind {
@@ -188,9 +197,9 @@ public final class ViewData<Value> {
 
     /// The availability of the most recently supplied successful value.
     ///
-    /// Loading and failure updates preserve this availability. ``reset()`` changes it to
-    /// ``ViewDataAvailability/unavailable``. When `Value` is optional, `.available(nil)` represents
-    /// a successful result whose domain value is absent.
+    /// Loading and failed results preserve this availability. A snapshot replaces it even when
+    /// reporting an error. ``reset()`` clears it. When `Value` is optional, `.available(nil)`
+    /// represents a successful result whose domain value is absent.
     public var latestValue: ViewDataAvailability<Value> {
         presentation.latestValue
     }
@@ -241,12 +250,8 @@ public final class ViewData<Value> {
     ///
     /// - Parameter initialValue: The successful value, if any, to expose from creation.
     public init(_ initialValue: ViewDataAvailability<Value>) {
-        let phase: Phase = switch initialValue {
-        case .unavailable: .empty
-        case .available: .success
-        }
         self.rawPresentation = Presentation(
-            phase: phase,
+            phase: Phase(value: initialValue),
             latestValue: initialValue
         )
     }
@@ -256,12 +261,16 @@ public final class ViewData<Value> {
     deinit {}
 
     func set(_ value: Value) {
+        replace(value: .available(value), error: nil)
+    }
+
+    func replace(value: ViewDataAvailability<Value>, error: (any Error)?) {
         currentLoadingToken = nil
         updatePresentation(
             advancingLatestValueRevision: shouldAdvanceLatestValueRevision(for: value)
         ) {
-            $0.latestValue = .available(value)
-            $0.phase = .success
+            $0.latestValue = value
+            $0.phase = Phase(value: value, error: error)
             $0.loadingFailure = nil
         }
     }
@@ -275,10 +284,11 @@ public final class ViewData<Value> {
     }
 
     @discardableResult
-    func beginLoading() -> UInt {
+    func beginLoading(seed: ViewDataAvailability<Value>? = nil) -> UInt {
         nextLoadingToken &+= 1
         currentLoadingToken = nextLoadingToken
-        updatePresentation {
+        updatePresentation(advancingLatestValueRevision: seed.map(shouldAdvanceLatestValueRevision) ?? false) {
+            if let seed { $0.latestValue = seed }
             switch $0.phase {
             case .failure(let error):
                 $0.loadingFailure = error
@@ -298,12 +308,7 @@ public final class ViewData<Value> {
     /// update can replace the empty state. The source remains connected for its model's lifetime.
     /// Cancel the task awaiting ``load(_:)`` to stop a one-shot load.
     public func reset() {
-        currentLoadingToken = nil
-        updatePresentation {
-            $0.latestValue = .unavailable
-            $0.phase = .empty
-            $0.loadingFailure = nil
-        }
+        replace(value: .unavailable, error: nil)
     }
 }
 
@@ -325,22 +330,14 @@ extension ViewData {
         guard currentLoadingToken == token else { return }
         currentLoadingToken = nil
         updatePresentation {
-            $0.phase = if let loadingFailure = $0.loadingFailure {
-                .failure(loadingFailure)
-            } else {
-                switch $0.latestValue {
-                case .unavailable:
-                    .empty
-                case .available:
-                    .success
-                }
-            }
+            $0.phase = Phase(value: $0.latestValue, error: $0.loadingFailure)
             $0.loadingFailure = nil
         }
     }
 
-    private func shouldAdvanceLatestValueRevision(for value: Value) -> Bool {
-        guard tracksLatestValueRevision, case .available(let latestValue) = presentation.latestValue else { return false }
+    private func shouldAdvanceLatestValueRevision(for replacement: ViewDataAvailability<Value>) -> Bool {
+        guard tracksLatestValueRevision, case .available(let value) = replacement,
+              case .available(let latestValue) = presentation.latestValue else { return false }
         return valuesAreEqual(latestValue, value) == false
     }
 

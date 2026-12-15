@@ -272,10 +272,11 @@ List {
 .animation(.snappy, value: viewModel.entries.latestValueRevision)
 ```
 
-The revision advances for an unequal replacement of an available successful value. Equal
-`Equatable` replacements retain the new instance without advancing. Non-`Equatable` replacements
-advance after the first value. First success, reset, first success after reset, lifecycle, failure,
-and retry changes do not advance it. Values from different `ViewData` instances compare unequal.
+The first read enables equality checks. The revision advances when an available value replaces
+an unequal available value, even when a snapshot also reports a refresh error. Equal `Equatable`
+replacements retain the new instance without advancing. Non-`Equatable` replacements count as
+changes. First availability, reset, phase changes alone, and retry changes leave the revision
+unchanged. Values from different `ViewData` instances compare unequal.
 
 `latestValueRevision` follows whole-value equality. To animate insertion, removal, and
 reordering based on stable IDs, derive an ID array from `latestValue` and use it as the animation

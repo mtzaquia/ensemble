@@ -96,17 +96,20 @@ private struct LoadableEntriesSection: View {
 private final class LoadableEntriesModel {
     var isWorkAccount = false
 
-    @ViewDataSource(id: \.isWorkAccount, updates: { (model: Self) in
-        LoadableEntriesProducer(isWorkAccount: model.isWorkAccount)
-    })
+    @ViewDataSource(
+        id: \Self.isWorkAccount,
+        updates: { LoadableEntriesProducer(isWorkAccount: $0.isWorkAccount) }
+    )
     @ObservationIgnored
     var entries: ViewData<[SampleEntry]>
 }
 
-private final class LoadableEntriesProducer: ViewDataLoadableSource {
+private final class LoadableEntriesProducer: ViewDataProducer {
+    typealias Update = Result<[SampleEntry], SampleFailure>
+
     let isWorkAccount: Bool
     private var reloads = 0
-    private var continuation: AsyncStream<ViewDataUpdate<[SampleEntry]>>.Continuation?
+    private var continuation: AsyncStream<Update>.Continuation?
 
     init(isWorkAccount: Bool) { self.isWorkAccount = isWorkAccount }
 
@@ -116,8 +119,8 @@ private final class LoadableEntriesProducer: ViewDataLoadableSource {
         ])
     }
 
-    func viewDataUpdates() -> AsyncStream<ViewDataUpdate<[SampleEntry]>> {
-        let (stream, continuation) = AsyncStream<ViewDataUpdate<[SampleEntry]>>.makeStream()
+    func viewDataUpdates() -> AsyncStream<Update> {
+        let (stream, continuation) = AsyncStream<Update>.makeStream()
         self.continuation = continuation
         return stream
     }
@@ -127,7 +130,7 @@ private final class LoadableEntriesProducer: ViewDataLoadableSource {
         if case .reload = request {
             reloads += 1
             if reloads == 1 {
-                continuation?.yield(.result(.failure(SampleFailure.offline)))
+                continuation?.yield(.failure(.offline))
                 return
             }
         }
@@ -136,6 +139,6 @@ private final class LoadableEntriesProducer: ViewDataLoadableSource {
             title: request == .initial ? "Loaded \(account) entries" : "Refreshed \(account) entries",
             detail: request == .initial ? "Initial request" : "Reload request"
         )
-        continuation?.yield(.result(.success([entry])))
+        continuation?.yield(.success([entry]))
     }
 }

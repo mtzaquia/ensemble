@@ -20,25 +20,8 @@
 //  SOFTWARE.
 //
 
-/// What prompted a request to refresh a source.
-public enum ViewDataReloadReason: Hashable, Sendable {
-    /// A refresh requested by the application, such as when a view reappears.
-    case automatic
-
-    /// A refresh requested by the user, such as pull-to-refresh or retry.
-    case userInitiated
-}
-
-/// The request Ensemble sends to a loadable producer.
-public enum ViewDataLoadRequest: Hashable, Sendable {
-    /// The first request for the selected identity.
-    case initial
-
-    /// An explicit reload or failure retry.
-    case reload(ViewDataReloadReason)
-}
-
 /// A presentation change emitted by a loadable producer or translated from its native updates.
+@available(*, deprecated, message: "Use ViewDataChange and handle its snapshot case.")
 public nonisolated enum ViewDataUpdate<Value> {
     /// Replaces the value on success or presents a failure while retaining the latest success.
     case result(Result<Value, any Error>)
@@ -47,57 +30,71 @@ public nonisolated enum ViewDataUpdate<Value> {
     case reset
 }
 
+@available(*, deprecated)
 extension ViewDataUpdate: Sendable where Value: Sendable {}
 
-/// A producer that can seed presentation, publish updates, and load on demand.
-///
-/// Return the producer from the `updates:` initializer of `@ViewDataSource`. Construction,
-/// reading availability, and subscribing should all be separate from loading. Ensemble calls
-/// the producer on the main actor and retains it for the current source identity.
+/// A result or reset producer using the original 3.x mapping contract.
+@available(*, deprecated, message: "Use ViewDataProducer. Adapt custom elements in viewDataReceive(_:into:).")
 public nonisolated protocol ViewDataLoadableSource<Value> {
     associatedtype Value
     associatedtype Updates: AsyncSequence
 
-    /// The successful value already held by the producer, if any.
-    ///
-    /// Ensemble reads this once per producer, before subscribing or loading.
     @MainActor var availability: ViewDataAvailability<Value> { get }
-
-    /// Supplies an independent subscription to the producer's updates.
-    ///
-    /// Ensemble creates its iterator before calling ``viewDataLoad(_:)``. Register at sequence or
-    /// iterator creation, or buffer or replay updates until the subscription is ready.
     @MainActor func viewDataUpdates() -> Updates
-
-    /// Translates a native element into the single update used by the default receiver.
-    @MainActor func viewDataUpdate(for element: Updates.Element) -> ViewDataUpdate<Value>
-
-    /// Applies a native element to the destination.
-    ///
-    /// The default applies ``viewDataUpdate(for:)``. Implement this method when one element
-    /// carries several changes, such as a retained value followed by a refresh failure.
-    /// Each sink call applies synchronously while the connection is current.
     @MainActor func viewDataReceive(_ element: Updates.Element, into sink: ViewDataSink<Value>)
-
-    /// Requests work and awaits its completion. Publish outcomes through the update sequence.
-    ///
-    /// Ensemble cancels the task when the connection is replaced or the model is released.
-    /// The producer owns cancellation and overlapping request policy.
     @MainActor func viewDataLoad(_ request: ViewDataLoadRequest) async
+
+    /// Translates a native element into a legacy result or reset.
+    @MainActor func viewDataUpdate(for element: Updates.Element) -> ViewDataUpdate<Value>
 }
 
+@available(*, deprecated)
 extension ViewDataLoadableSource {
     public func viewDataReceive(_ element: Updates.Element, into sink: ViewDataSink<Value>) {
         sink.receive(viewDataUpdate(for: element))
     }
 }
 
-extension ViewDataLoadableSource where Self: AsyncSequence, Updates == Self {
-    /// Uses the producer itself when it already provides an independent async iterator.
-    public func viewDataUpdates() -> Self { self }
-}
-
+@available(*, deprecated)
 extension ViewDataLoadableSource where Updates.Element == ViewDataUpdate<Value> {
     /// Applies native Ensemble updates directly.
     public func viewDataUpdate(for element: Updates.Element) -> ViewDataUpdate<Value> { element }
+}
+
+@available(*, deprecated)
+extension ViewDataLoadableSource where Self: AsyncSequence, Updates == Self {
+    public func viewDataUpdates() -> Self { self }
+}
+
+/// Declares a fixed producer using the original 3.x protocol.
+@available(*, deprecated, message: "Migrate to ViewDataProducer. Any receive: closure is ignored. The producer's viewDataReceive(_:into:) handles updates.")
+@attached(accessor, names: named(get))
+@attached(peer, names: prefixed(_))
+public macro ViewDataSource<Owner: AnyObject, Source: ViewDataLoadableSource>(
+    updates: @escaping @MainActor (Owner) -> Source,
+    receive: (@MainActor (Owner, Source.Updates.Element, ViewDataSink<Source.Value>) -> Void)? = nil
+) = #externalMacro(module: "EnsembleMacros", type: "ViewDataSourceMacro")
+
+/// Selects a producer by identity using the original 3.x protocol.
+@available(*, deprecated, message: "Migrate to ViewDataProducer. Any receive: closure is ignored. The producer's viewDataReceive(_:into:) handles updates.")
+@attached(accessor, names: named(get))
+@attached(peer, names: prefixed(_))
+public macro ViewDataSource<Owner: AnyObject, ID: Equatable, Source: ViewDataLoadableSource>(
+    id: KeyPath<Owner, ID>,
+    updates: @escaping @MainActor (Owner) -> Source,
+    receive: (@MainActor (Owner, Source.Updates.Element, ViewDataSink<Source.Value>) -> Void)? = nil
+) = #externalMacro(module: "EnsembleMacros", type: "ViewDataSourceMacro")
+
+// Adding an inherited protocol to ViewDataLoadableSource breaks conditional conformances.
+// Bridge at the macro boundary so both APIs share the same subscription and lifetime.
+@available(*, deprecated)
+struct LegacyProducer<Source: ViewDataLoadableSource>: ViewDataProducer {
+    let source: Source
+
+    var availability: ViewDataAvailability<Source.Value> { source.availability }
+    func viewDataUpdates() -> Source.Updates { source.viewDataUpdates() }
+    func viewDataReceive(_ element: Source.Updates.Element, into sink: ViewDataSink<Source.Value>) {
+        source.viewDataReceive(element, into: sink)
+    }
+    func viewDataLoad(_ request: ViewDataLoadRequest) async { await source.viewDataLoad(request) }
 }

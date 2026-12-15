@@ -114,17 +114,17 @@ struct EntriesView: View {
 }
 ```
 
-No context property, start method, or view task is needed for this path. For hot sources, pass a
-`refresh` action for explicit reloads and retries. Hot streams can simply observe repository or
-use-case outcomes; the model requests loading explicitly. Caching policy stays in the data layer.
-Cold sources fetch through their sequence and resubscribe when `await entries.reload()` is called.
+Use `make:` for a stream of Swift `Result` values. For other elements, add a `receive:` closure
+that takes the model, element, and sink. A hot source uses `refresh:` for explicit reloads and
+retries. A cold source fetches through its sequence and resubscribes on reload.
 
-Use `@ViewDataSource(updates:)` when the producer owns its cached value, update sequence, and load
-policies. Its `ViewDataLoadableSource` conformance supplies the seed on first read. Connection
-subscribes and calls `viewDataLoad(.initial)`, and later reloads and retries pass `.reload(reason)` to
-the same producer. The producer applies each element through `viewDataReceive(_:into:)`, which
-defaults to applying `viewDataUpdate(for:)`. The [loadable sources guide](docs/source-backed-data.md#loadable-sources)
-shows a Continuum conformance and how to present a refresh failure alongside retained data.
+Use `@ViewDataSource(updates:)` when one producer owns its cache, stream, and loading policy.
+In this checkout, conform to `ViewDataProducer` and supply `availability`, `viewDataUpdates()`,
+and `viewDataLoad(_:)`. Streams of values and Swift `Result` work directly. For custom events,
+implement `viewDataReceive(_:into:)`.
+
+The [loadable sources guide](docs/source-backed-data.md#loadable-sources) covers cache changes,
+refresh failures, migration from v3.1.0, and an optional Continuum adapter.
 
 Source properties are get-only and seeded on first read. Reads stay passive. `AsyncContent`
 requests connection when rendered; badges and conditional gates can connect from model startup:
@@ -140,9 +140,8 @@ func start() {
 `data.connect()` is synchronous and idempotent. It schedules startup outside the current call stack.
 Hot sources only subscribe on connection. Once connected, all consumers share
 the connection until the model is released.
-Macro callbacks receive the weakly held model. For `make:` sources, use `receive(owner, element, sink)`
-to adapt custom elements. Ordinary `Result` streams have a default adapter. In `@Observable` models,
-put `@ObservationIgnored` after `@ViewDataSource`.
+Macro callbacks receive the weakly held model. In `@Observable` models, put
+`@ObservationIgnored` after `@ViewDataSource`.
 
 For a screen with several independent chunks, request them together:
 
@@ -156,12 +155,13 @@ Finishing a request keeps the model-owned subscription alive for later updates.
 Pass `.userInitiated` as the first argument to a batch or as the argument to an individual
 reload when it responds to a user gesture. See [Reload reasons](docs/sources-and-lifecycle.md#reload-reasons).
 
-Declare source identity separately from source construction:
+Add `id:` to rebuild the source when an input changes. Writing `\Self.filter` lets Swift
+infer the model type in the callbacks.
 
 ```swift
 @ViewDataSource(
-  id: \.filter,
-  make: { (model: Self) in model.repository.values(for: model.filter) }
+  id: \Self.filter,
+  make: { $0.repository.values(for: $0.filter) }
 )
 @ObservationIgnored
 var entries: ViewData<[Entry]>

@@ -46,6 +46,7 @@ final class ViewDataBinding<Value> {
     private struct LoadableSource {
         let subscribe: @MainActor (ViewDataBinding, UInt) -> Void
         let load: @MainActor (ViewDataLoadRequest) async -> Void
+        var dormantSeed: (@MainActor () -> ViewDataAvailability<Value>)?
     }
 
     private let makeConnection: Connect
@@ -99,13 +100,14 @@ final class ViewDataBinding<Value> {
                   reloadBehavior: reloadBehavior, allowsReload: allowsReload, makeConnection: connect)
     }
 
-    convenience init<Owner: AnyObject, ID: Equatable, Source: ViewDataLoadableSource<Value>>(
+    convenience init<Owner: AnyObject, ID: Equatable, Source: ViewDataProducer<Value>>(
         destination: ViewData<Value>,
         owner: Owner,
         declaration: String,
         id: @escaping @MainActor (Owner) -> ID,
         initialID: ID,
         source: Source,
+        refreshDormantSeed: Bool,
         updates: @escaping @MainActor (Owner) -> Source
     ) {
         let prepare: @MainActor (Source) -> LoadableSource = { [weak owner] source in
@@ -143,6 +145,9 @@ final class ViewDataBinding<Value> {
             return true
         }
         loadableSource = prepare(source)
+        // Only the producer created by a passive first read can spend time dormant.
+        // Replacements are already seeded when the new identity connects.
+        if refreshDormantSeed { loadableSource?.dormantSeed = { source.availability } }
     }
 
     private init<Owner: AnyObject, ID: Equatable>(
@@ -259,10 +264,15 @@ final class ViewDataBinding<Value> {
 
     private func startLoad(_ request: ViewDataLoadRequest) -> Task<Void, Never>? {
         let currentRevision = revision
-        guard task != nil, accepts(currentRevision), let source = loadableSource, let destination else { return nil }
-        let token = destination.beginLoading()
+        guard task != nil, accepts(currentRevision), let load = loadableSource?.load, let destination else { return nil }
+        let seed = loadableSource?.dormantSeed?()
+        if seed != nil {
+            guard accepts(currentRevision) else { return nil }
+            loadableSource?.dormantSeed = nil
+        }
+        let token = destination.beginLoading(seed: seed)
         loadingToken = token
-        let load = Task { [weak self] in
+        let loadTask = Task { [weak self] in
             defer {
                 if let self, self.accepts(currentRevision) {
                     self.loadTasks[token] = nil
@@ -271,10 +281,10 @@ final class ViewDataBinding<Value> {
                 }
             }
             guard !Task.isCancelled, self?.accepts(currentRevision) == true else { return }
-            await source.load(request)
+            await load(request)
         }
-        loadTasks[token] = load
-        return load
+        loadTasks[token] = loadTask
+        return loadTask
     }
 
     private func waitForConnection(_ connection: Task<Void, Never>?) async {
@@ -431,17 +441,20 @@ final class ViewDataBinding<Value> {
         revision: UInt,
         receive: @escaping @MainActor (Source.Element, ViewDataSink<Value>) -> Void
     ) {
-        let sink = ViewDataSink<Value> { [weak self] action in
+        let sink = ViewDataSink<Value> { [weak self] change in
             guard let self, self.accepts(revision), let destination = self.destination else { return }
             self.canJoinInitialLoad = false
-            switch action {
-            case .value(let value):
+            switch change {
+            case .result(.success(let value)), .snapshot(.available(let value), nil):
                 ensembleLog.ensembleDebug(.bindingReceivedValue(source: self.logSource, generation: revision))
                 destination.set(value)
-            case .failure(let error):
+            case .result(.failure(let error)):
                 ensembleLog.ensembleDebug(.bindingReceivedFailure(source: self.logSource, generation: revision, error: error))
                 destination.fail(error)
-            case .reset:
+            case .snapshot(let value, let error?):
+                ensembleLog.ensembleDebug(.bindingReceivedFailure(source: self.logSource, generation: revision, error: error))
+                destination.replace(value: value, error: error)
+            case .reset, .snapshot(.unavailable, nil):
                 ensembleLog.ensembleDebug(.bindingReceivedReset(source: self.logSource, generation: revision))
                 destination.reset()
             }

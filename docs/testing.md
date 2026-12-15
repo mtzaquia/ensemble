@@ -93,14 +93,18 @@ instead of hanging.
 
 - Read the property and assert its seed before connecting. The factory and availability should
   each be read once, with zero subscriptions and load requests.
+- Change or clear the cache before connection, without replaying an update. For a
+  `ViewDataProducer`, verify the loading phase shows the current cache. Later reloads
+  should preserve streamed values without rereading the cache.
 - Connect and wait for `.initial` to start. While it is held, invoke `reload()` and verify it
   awaits that same request. Release the gate, then check that the next reload requests `.reload`
   on the existing producer.
 - Switch identities while a request is gated. Assert the new producer's seed, including
   `.unavailable`, then verify both the old subscription and its loads are cancelled. Release
   the owner while retaining `ViewData` to exercise teardown separately.
-- Signal accepted updates before checking presentation. A failure keeps the most recent success,
-  a reset clears it, and completing a load can precede delivery of either outcome.
+- Signal accepted updates before checking presentation. A failed result keeps the most recent
+  success. A snapshot replaces availability even when it carries an error. Completing a load
+  can precede delivery of either outcome.
 
 ## Test identity and rendering separately
 

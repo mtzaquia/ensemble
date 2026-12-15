@@ -295,6 +295,163 @@ struct LoadableSourceTests {
         #expect(data.latestValue == .available(42))
     }
 
+    @Test("A producer without replay can change its cache before the first subscription", arguments: [
+        ViewDataAvailability<Int?>.unavailable, .available(7), .available(nil), .available(42)
+    ], [false, true])
+    func dormantCache(current: ViewDataAvailability<Int?>, explicitReload: Bool) async throws {
+        let model = SnapshotModel()
+        defer { withExtendedLifetime(model) {} }
+        let data = model.data
+        let source = model.source
+        #expect(data.latestValue == .available(42))
+        source.cache = current
+        #expect(model.data.latestValue == .available(42))
+        #expect(source.reads == 1)
+        let observation = AsyncContentObservation()
+        observation.bind(to: data, animation: nil)
+        let baseline = observation.revision
+        source.onLoad = {
+            #expect(data.phase.kind == .loading)
+            #expect(data.latestValue == current)
+        }
+        if explicitReload {
+            await data.reload(.userInitiated)
+        } else {
+            await data.reload()
+        }
+        #expect(data.latestValue == current)
+        #expect(data.phase.kind == (current == .unavailable ? .empty : .success))
+        // Retry installation, loading, completion. No intermediate seed publication.
+        #expect(observation.revision == baseline + 3)
+        #expect(source.reads == 2)
+        source.onLoad = nil
+        try await observeChange(in: data) { source.send(.available(12)) }
+        await data.reload()
+        #expect(source.reads == 2)
+        #expect(data.latestValue == .available(12))
+    }
+
+    @Test("A new identity skips the dormant producer and reads its own cache once")
+    func replacedDormantProducer() async throws {
+        let model = SnapshotModel()
+        defer { withExtendedLifetime(model) {} }
+        let data = model.data
+        let original = model.source
+        let replacement = SnapshotProducer()
+        replacement.cache = .available(9)
+        model.source = replacement
+        await data.reload()
+        #expect(data.latestValue == .available(9))
+        #expect(original.reads == 1)
+        #expect(replacement.reads == 1)
+    }
+
+    @Test("A mapped snapshot publishes availability and error in one presentation change")
+    func atomicSnapshots() async throws {
+        let model = SnapshotModel()
+        defer { withExtendedLifetime(model) {} }
+        let data = model.data
+        await data.reload()
+        let observation = AsyncContentObservation()
+        observation.bind(to: data, animation: nil)
+        let seed = data.latestValueRevision
+        let token = data.beginLoading()
+        let baseline = observation.revision
+        try await observeChange(in: data) {
+            model.source.send(.available(7), error: Offline())
+        }
+        data.finishLoading(token)
+        #expect(observation.revision == baseline + 1)
+        #expect(data.latestValue == .available(7))
+        #expect(data.phase.kind == .failure)
+        let replacement = data.latestValueRevision
+        #expect(replacement != seed)
+
+        try await observeChange(in: data) { model.source.send(.available(7)) }
+        #expect(data.phase.kind == .success)
+        #expect(data.latestValueRevision == replacement)
+        try await observeChange(in: data) { model.source.send(.unavailable, error: Offline()) }
+        #expect(data.latestValue == .unavailable)
+        #expect(data.phase.kind == .failure)
+        #expect(data.latestValueRevision == replacement)
+        try await observeChange(in: data) { model.source.send(.available(nil)) }
+        #expect(data.latestValue == .available(nil))
+        #expect(data.phase.kind == .success)
+        #expect(data.latestValueRevision == replacement)
+        try await observeChange(in: data) { model.source.send(.unavailable) }
+        #expect(data.latestValue == .unavailable)
+        #expect(data.phase.kind == .empty)
+        #expect(data.retryAction != nil)
+        #expect(observation.revision == baseline + 5)
+    }
+
+    @Test("A value sequence needs no adapter and preserves available nil")
+    func values() async throws {
+        let model = SnapshotModel()
+        defer { withExtendedLifetime(model) {} }
+        let data = model.values
+        await data.reload()
+        try await observeChange(in: data) { model.payloads.continuation.yield(nil) }
+        #expect(data.phase.kind == .success)
+        #expect(data.latestValue == .available(nil))
+        try await observeChange(in: data) { model.payloads.continuation.yield(7) }
+        #expect(data.latestValue == .available(7))
+    }
+
+    @Test("A typed Result stream retains the last success on failure and recovers")
+    func results() async throws {
+        let model = SnapshotModel()
+        defer { withExtendedLifetime(model) {} }
+        let data = model.results
+        await data.reload()
+        try await observeChange(in: data) { model.outcomes.continuation.yield(.success(7)) }
+        try await observeChange(in: data) { model.outcomes.continuation.yield(.failure(Offline())) }
+        #expect(data.latestValue == .available(7))
+        #expect(data.phase.kind == .failure)
+        try await observeChange(in: data) { model.outcomes.continuation.yield(.success(8)) }
+        #expect(data.latestValue == .available(8))
+        #expect(data.phase.kind == .success)
+    }
+
+    @Test("Native changes distinguish incremental failure from snapshot replacement")
+    func nativeChanges() async throws {
+        let model = SnapshotModel()
+        defer { withExtendedLifetime(model) {} }
+        let data = model.native
+        await data.reload()
+        try await observeChange(in: data) { model.changes.continuation.yield(.result(.failure(Offline()))) }
+        #expect(data.phase.kind == .failure)
+        #expect(data.latestValue == .available(42))
+        try await observeChange(in: data) {
+            model.changes.continuation.yield(.snapshot(value: .unavailable, error: Offline()))
+        }
+        #expect(data.phase.kind == .failure)
+        #expect(data.latestValue == .unavailable)
+        try await observeChange(in: data) { model.changes.continuation.yield(.result(.success(8))) }
+        #expect(data.latestValue == .available(8))
+        try await observeChange(in: data) { model.changes.continuation.yield(.reset) }
+        #expect(data.phase.kind == .empty)
+        #expect(data.latestValue == .unavailable)
+    }
+
+    @Test("A custom receiver can override value delivery and skip elements")
+    func customDelivery() async throws {
+        let model = SnapshotModel()
+        defer { withExtendedLifetime(model) {} }
+        let data = model.filtered
+        await data.reload()
+        let observation = AsyncContentObservation()
+        observation.bind(to: data, animation: nil)
+        let baseline = observation.revision
+        try await observeChange(in: data) {
+            model.numbers.continuation.yield(-1)
+            model.numbers.continuation.yield(7)
+        }
+        #expect(observation.revision == baseline + 1)
+        #expect(data.latestValue == .available(7))
+        #expect(data.phase.kind == .failure)
+    }
+
     @Test("A single native element can replace the value and report failure synchronously")
     func receivesValueAndFailure() async throws {
         let model = CompoundLoadModel()
@@ -335,6 +492,7 @@ struct LoadableSourceTests {
         obsoleteSink.receive(Result<Int, Never>.success(99))
         obsoleteSink.receive(Result<Int, Offline>.failure(Offline()))
         obsoleteSink.reset()
+        obsoleteSink.replace(value: .available(55), error: Offline())
         #expect(data.latestValue == .available(42))
         #expect(data.phase.kind == .success)
     }
@@ -422,6 +580,96 @@ private final class LoadableModel {
 private struct Offline: Error {}
 
 @Observable
+private final class SnapshotModel {
+    var source = SnapshotProducer()
+    var sourceID: ObjectIdentifier { ObjectIdentifier(source) }
+    let changes = AsyncStream<ViewDataChange<Int>>.makeStream()
+    let numbers = AsyncStream<Int>.makeStream()
+    let payloads = AsyncStream<Int?>.makeStream()
+    let outcomes = AsyncStream<Result<Int, Offline>>.makeStream()
+
+    @ViewDataSource(updates: { (model: Self) in ValueProducer(stream: model.payloads.stream) })
+    @ObservationIgnored
+    var values: ViewData<Int?>
+
+    @ViewDataSource(updates: { (model: Self) in ResultProducer(stream: model.outcomes.stream) })
+    @ObservationIgnored
+    var results: ViewData<Int>
+
+    @ViewDataSource(id: \.sourceID, updates: { (model: Self) in model.source })
+    @ObservationIgnored
+    var data: ViewData<Int?>
+
+    @ViewDataSource(updates: { (model: Self) in NativeProducer(stream: model.changes.stream) })
+    @ObservationIgnored
+    var native: ViewData<Int>
+
+    @ViewDataSource(updates: { (model: Self) in FilteredProducer(stream: model.numbers.stream) })
+    @ObservationIgnored
+    var filtered: ViewData<Int>
+}
+
+private struct ValueProducer<Element: Sendable>: ViewDataProducer, AsyncSequence {
+    let stream: AsyncStream<Element>
+    var availability: ViewDataAvailability<Element> { .unavailable }
+    nonisolated func makeAsyncIterator() -> AsyncStream<Element>.Iterator { stream.makeAsyncIterator() }
+    func viewDataLoad(_ request: ViewDataLoadRequest) async {}
+}
+
+private struct ResultProducer<Failure: Error>: ViewDataProducer {
+    let stream: AsyncStream<Result<Int, Failure>>
+    var availability: ViewDataAvailability<Int> { .unavailable }
+    func viewDataUpdates() -> AsyncStream<Result<Int, Failure>> { stream }
+    func viewDataLoad(_ request: ViewDataLoadRequest) async {}
+}
+
+private struct FilteredProducer: ViewDataProducer {
+    let stream: AsyncStream<Int>
+    var availability: ViewDataAvailability<Int> { .unavailable }
+    func viewDataUpdates() -> AsyncStream<Int> { stream }
+    func viewDataReceive(_ element: Int, into sink: ViewDataSink<Int>) {
+        guard element >= 0 else { return }
+        sink.replace(value: .available(element), error: Offline())
+    }
+    func viewDataLoad(_ request: ViewDataLoadRequest) async {}
+}
+
+private final class SnapshotProducer: ViewDataProducer {
+    struct Snapshot: Sendable {
+        let value: ViewDataAvailability<Int?>
+        let error: Offline?
+    }
+
+    private let updates = AsyncStream<Snapshot>.makeStream()
+    var cache: ViewDataAvailability<Int?> = .available(42)
+    var onLoad: (() -> Void)?
+    private(set) var requests: [ViewDataLoadRequest] = []
+    private(set) var reads = 0
+    var availability: ViewDataAvailability<Int?> {
+        reads += 1
+        return cache
+    }
+    func viewDataUpdates() -> AsyncStream<Snapshot> { updates.stream }
+    func viewDataReceive(_ element: Snapshot, into sink: ViewDataSink<Int?>) {
+        sink.replace(value: element.value, error: element.error)
+    }
+    func viewDataLoad(_ request: ViewDataLoadRequest) async {
+        requests.append(request)
+        onLoad?()
+    }
+    func send(_ value: ViewDataAvailability<Int?>, error: Offline? = nil) {
+        updates.continuation.yield(Snapshot(value: value, error: error))
+    }
+}
+
+private struct NativeProducer: ViewDataProducer {
+    let stream: AsyncStream<ViewDataChange<Int>>
+    var availability: ViewDataAvailability<Int> { .available(42) }
+    func viewDataUpdates() -> AsyncStream<ViewDataChange<Int>> { stream }
+    func viewDataLoad(_ request: ViewDataLoadRequest) async {}
+}
+
+@Observable
 private final class CompoundLoadModel {
     var source = CompoundLoadProducer()
     var sourceID: ObjectIdentifier { ObjectIdentifier(source) }
@@ -492,7 +740,8 @@ private final class LoadProducer<Value: Sendable> {
     func endSubscription(throwing error: any Error) { continuation?.finish(throwing: error) }
 }
 
-extension LoadProducer: ViewDataLoadableSource {
+// A 3.x client can add a conditional conformance to its existing generic producer.
+extension LoadProducer: ViewDataLoadableSource where Value: Equatable {
     var availability: ViewDataAvailability<Value> {
         availabilityReads += 1
         return seed

@@ -60,7 +60,8 @@ See [Source-backed data](../docs/source-backed-data.md) for policies, lifecycle,
 ## Loadable sources
 
 Select **Loadable sources** or launch with `--scenario=loadable-sources`. The model declares
-`@ViewDataSource(id:updates:)` and returns a local producer with a cached snapshot.
+`@ViewDataSource(id:updates:)` and returns a local `ViewDataProducer` with a cached snapshot.
+Its stream emits `Result<[SampleEntry], SampleFailure>` directly.
 
 1. The snapshot row reads the personal cache while the producer is dormant.
 2. Choose **Show entries**. Rendering `AsyncContent` subscribes and requests the initial load.
