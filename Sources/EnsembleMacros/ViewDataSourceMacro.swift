@@ -238,7 +238,7 @@ public struct ViewDataSourceMacro: AccessorMacro, PeerMacro {
             sourceArguments = "updates: \(updates)"
         } else if let make = args["make"] {
             let receive = args["receive"].flatMap { $0 == "nil" ? nil : $0 }
-                ?? "{ _, result, sink in sink.receive(result) }"
+                ?? "{ _, element, sink in sink._receive(element) }"
             sourceArguments = """
             initial: \(args["initial"] ?? "nil"),
             make: \(make),

@@ -61,8 +61,14 @@ extension ViewDataChange: Sendable where Value: Sendable {}
 /// Return a producer from `@ViewDataSource(updates:)`. The default receiver handles streams
 /// of `Value`, `Result<Value, Failure>`, or ``ViewDataChange``. Implement ``viewDataReceive(_:into:)``
 /// to adapt custom elements, filter updates, or publish several changes.
+///
+/// For a sequence alone, use `@ViewDataSource(make:)` with the same default mappings.
+/// A producer that also conforms to `AsyncSequence` can use itself as its update sequence.
 public nonisolated protocol ViewDataProducer<Value> {
+    /// The successful value presented by the destination's ``ViewData``.
     associatedtype Value
+
+    /// The sequence returned for each subscription. Its elements can differ from ``Value``.
     associatedtype Updates: AsyncSequence
 
     /// The successful value already held by the producer, if any.

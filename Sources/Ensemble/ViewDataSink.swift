@@ -91,3 +91,16 @@ public struct ViewDataSink<Value> {
         apply(.reset)
     }
 }
+
+// The macro expands in the caller's module. Keep overload selection on the typed sink
+// so a Result or ViewDataChange can itself be the destination's value.
+extension ViewDataSink {
+    /// Forwards a plain source element from a generated `@ViewDataSource` adapter.
+    public func _receive(_ value: Value) { set(value) }
+
+    /// Forwards a result from a generated `@ViewDataSource` adapter.
+    public func _receive<Failure: Error>(_ result: Result<Value, Failure>) { receive(result) }
+
+    /// Forwards a presentation change from a generated `@ViewDataSource` adapter.
+    public func _receive(_ change: ViewDataChange<Value>) { apply(change) }
+}

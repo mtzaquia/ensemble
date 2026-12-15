@@ -28,7 +28,7 @@ import Testing
 
 @Suite("Source macro expansion")
 struct ViewDataSourceMacroTests {
-    @Test("Generates stable get-only source state with a default result adapter", arguments: ["", ", receive: nil"], [false, true])
+    @Test("Generates stable get-only source state with a default element adapter", arguments: ["", ", receive: nil"], [false, true])
     func propertyExpansion(_ adapter: String, _ keyed: Bool) {
         assertMacroExpansion(
             """
@@ -57,8 +57,8 @@ struct ViewDataSourceMacroTests {
                             },
                             refresh: nil,
                             allowsReload: true,
-                            receive: { _, result, sink in
-                                sink.receive(result)
+                            receive: { _, element, sink in
+                                sink._receive(element)
                             }
                         )
                         _value = __macro_local_4datafMu_

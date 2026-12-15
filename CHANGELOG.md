@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `@ViewDataSource(make:)` now accepts streams of plain values and `ViewDataChange` directly,
+  alongside Swift `Result`. Custom `receive:` adapters still take precedence.
 - Use `sink.set(value)` and `sink.fail(error)` in adapters and producers.
   `sink.receive(.success(value))` also works without specifying a failure type.
 - `.asyncContentAnimations(phase:content:)` separates presentation changes from updates to

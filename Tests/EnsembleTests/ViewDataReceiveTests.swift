@@ -26,6 +26,63 @@ import Testing
 
 @Suite("Adapted sources and async reload")
 struct ViewDataReceiveTests {
+    @Test("A plain stream stays dormant, accepts nil, and rebinds by identity")
+    func plainValues() async throws {
+        let model = StreamModel()
+        defer { withExtendedLifetime(model) {} }
+        let data = model.selected
+        #expect(data.latestValue == .available(7))
+        #expect(model.subscriptions.isEmpty)
+        data.connect()
+        data.connect()
+        try #require(await eventually { model.subscriptions.count == 1 })
+        model.subscriptions[0].yield(nil)
+        try #require(await eventually { data.latestValue == .available(nil) })
+        #expect(data.phase.kind == .success)
+        model.selection += 1
+        try #require(await eventually { model.subscriptions.count == 2 })
+        #expect(model.selected === data)
+        #expect(data.latestValue == .available(nil))
+        model.subscriptions[1].yield(42)
+        #expect(await eventually { data.latestValue == .available(42) })
+    }
+
+    @Test("A change stream applies a snapshot once, then accepts resets and results")
+    func directChanges() async throws {
+        let model = StreamModel()
+        defer { withExtendedLifetime(model) {} }
+        let data = model.changes
+        data.connect()
+        try #require(await eventually { model.events != nil })
+        let events = try #require(model.events)
+        let observation = AsyncContentObservation()
+        observation.bind(to: .value(data), animation: nil)
+        let baseline = observation.revision
+        events.yield(.snapshot(value: .available(42), error: AdaptedFailure.offline))
+        try #require(await eventually { data.phase.kind == .failure })
+        #expect(data.latestValue == .available(42))
+        #expect(observation.revision == baseline + 1)
+        events.yield(.reset)
+        try #require(await eventually { data.phase.kind == .empty })
+        #expect(data.latestValue == .unavailable)
+        events.yield(.result(.success(9)))
+        #expect(await eventually { data.latestValue == .available(9) })
+    }
+
+    @Test("A custom adapter overrides the default and a result can itself be a value")
+    func destinationMapping() async {
+        let model = StreamModel()
+        defer { withExtendedLifetime(model) {} }
+        await model.count.reload()
+        #expect(model.count.latestValue == .available(3))
+        await model.outcome.reload()
+        #expect(model.outcome.phase.kind == .success)
+        guard case .available(.failure(.offline)) = model.outcome.latestValue else {
+            Issue.record("Expected the result as the successful payload")
+            return
+        }
+    }
+
     @Test("A macro adapter preserves successful, failed, and reset outcomes")
     func macroUpdates() async {
         let source = AdaptedSource()
@@ -332,6 +389,42 @@ struct ViewDataReceiveTests {
 }
 
 private enum AdaptedFailure: Error { case offline }
+
+@Observable
+private final class StreamModel {
+    var selection = 0
+    var subscriptions: [AsyncStream<Int?>.Continuation] = []
+    var events: AsyncStream<ViewDataChange<Int>>.Continuation?
+
+    @ViewDataSource(
+        id: \Self.selection,
+        initial: { _ in .available(7) },
+        make: { model in AsyncStream<Int?> { model.subscriptions.append($0) } }
+    )
+    @ObservationIgnored var selected: ViewData<Int?>
+
+    @ViewDataSource(make: { (model: Self) in AsyncStream<ViewDataChange<Int>> { model.events = $0 } })
+    @ObservationIgnored var changes: ViewData<Int>
+
+    @ViewDataSource(
+        make: { (_: Self) in
+            AsyncStream<[Int]> {
+                $0.yield([1, 2, 3])
+                $0.finish()
+            }
+        },
+        receive: { _, values, sink in sink.set(values.count) }
+    )
+    @ObservationIgnored var count: ViewData<Int>
+
+    @ViewDataSource(make: { (_: Self) in
+        AsyncStream<Result<Int, AdaptedFailure>> {
+            $0.yield(.failure(.offline))
+            $0.finish()
+        }
+    })
+    @ObservationIgnored var outcome: ViewData<Result<Int, AdaptedFailure>>
+}
 
 // Simulate a single request that has already started and cannot be interrupted.
 private final class SuspendedIterator: @MainActor AsyncSequence, @MainActor AsyncIteratorProtocol {
