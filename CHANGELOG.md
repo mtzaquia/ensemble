@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `ViewData.load(_:)` skips work and leaves presentation untouched when its caller is already
+  cancelled. Cancellation from a loading observer also prevents the operation from starting.
 - **Behavior change** — New `AsyncContent` initializers default to `retaining: .always`.
   A call with just content and failure builders now selects a new initializer and keeps usable
   content after a failed refresh. Pass `retaining: .unlessFailure` to show the error and retry

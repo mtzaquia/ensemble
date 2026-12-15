@@ -549,6 +549,115 @@ struct ViewDataTests {
         secondContinuation.finish()
     }
 
+    @Test("An already-cancelled load leaves an active source and its presentation untouched")
+    func alreadyCancelledLoad() async {
+        let (stream, updates) = AsyncStream<Result<Int, TestError>>.makeStream()
+        let fixture = SourceFixture<Int, _>(.available(7), make: { stream })
+        defer { withExtendedLifetime(fixture) {} }
+        let data = fixture.data
+        data.connect()
+        #expect(await eventually { data.isLoading && data.retryAction != nil })
+        let revision = data.presentationRevision
+
+        let task = Task {
+            await data.load {
+                Issue.record("A cancelled task started the operation")
+                return 99
+            }
+        }
+        task.cancel()
+        await task.value
+
+        #expect(data.presentationRevision == revision)
+        #expect(data.isLoading)
+        #expect(data.latestValue == .available(7))
+        #expect(data.retryAction != nil)
+        updates.finish()
+        #expect(await eventually { data.isSuccessful })
+    }
+
+    @Test("Cancelling from a loading observer skips the operation and restores the prior failure")
+    func cancelAtLoadStart() async {
+        final class Observer: ViewDataPresentationObserver {
+            var task: Task<Void, Never>?
+
+            func viewDataDidUpdate(phaseChanged: Bool) {
+                task?.cancel()
+                task = nil
+            }
+        }
+
+        let data = ViewData(.available(7))
+        data.fail(TestError.expected)
+        let observer = Observer()
+        data.addPresentationObserver(observer)
+        defer { data.removePresentationObserver(observer) }
+        let task = Task {
+            await data.load {
+                Issue.record("The observer cancelled before the operation started")
+                return 99
+            }
+        }
+        observer.task = task
+        await task.value
+        #expect(task.isCancelled)
+        #expect(data.isFailed)
+        #expect(data.latestValue == .available(7))
+    }
+
+    @Test("A cancelled load cannot publish a late value or error over a newer load", arguments: [false, true])
+    func cancelledOverlappingLoad(throwsError: Bool) async {
+        let data = ViewData(.available(7))
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let older = Task {
+            await data.load {
+                for await _ in gate {}
+                if throwsError { throw TestError.expected }
+                return 99
+            }
+        }
+        #expect(await eventually { data.isLoading })
+
+        await data.load {
+            let revision = data.presentationRevision
+            older.cancel()
+            release.finish()
+            await older.value
+            #expect(data.presentationRevision == revision)
+            #expect(data.isLoading)
+            #expect(data.latestValue == .available(7))
+            return 42
+        }
+        #expect(data.latestValue == .available(42))
+    }
+
+    @Test("Overlapping loads accept uncancelled results in completion order")
+    func overlappingLoadResults() async {
+        let data = ViewData<Int>()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let older = Task {
+            await data.load {
+                for await _ in gate {}
+                return 1
+            }
+        }
+        #expect(await eventually { data.isLoading })
+        await data.load { 2 }
+        #expect(data.latestValue == .available(2))
+        release.finish()
+        await older.value
+        #expect(data.latestValue == .available(1))
+    }
+
+    @Test("An operation can report cancellation without cancelling its caller")
+    func operationCancellation() async {
+        let data = ViewData(.available(7))
+        await data.load { throw CancellationError() }
+        #expect(!Task.isCancelled)
+        #expect(data.isSuccessful)
+        #expect(data.latestValue == .available(7))
+    }
+
     @Test("A load and binding update the same destination in arrival order")
     func loadAndBindingWorkInTandem() async {
         let (source, sourceContinuation) =
@@ -560,16 +669,18 @@ struct ViewDataTests {
         let data = dataFixture.data
         data.connect()
         #expect(await eventually { data.binding?.isConnected == true })
+        var loadStarted = false
         let loadTask = Task {
-            await data.load({
+            await data.load {
+                loadStarted = true
                 for await value in loadValues {
                     return value
                 }
                 throw TestError.expected
-            })
+            }
         }
 
-        #expect(await eventually { data.isLoading })
+        #expect(await eventually { loadStarted })
 
         sourceContinuation.yield(.success(1))
         #expect(await eventually { data.isSuccessful && data.latestValue == .available(1) })
@@ -608,21 +719,26 @@ struct ViewDataTests {
         let data = dataFixture.data
         data.connect()
         #expect(await eventually { data.binding?.isConnected == true })
+        var loadStarted = false
         let loadTask = Task {
-            await data.load({
+            await data.load {
+                loadStarted = true
                 try await Task.sleep(for: .seconds(60))
                 return 1
-            })
+            }
         }
 
-        #expect(await eventually { data.isLoading })
+        #expect(await eventually { loadStarted })
         continuation.yield(.success(42))
         #expect(await eventually { data.isSuccessful && data.latestValue == .available(42) })
 
+        let revision = data.presentationRevision
         loadTask.cancel()
         await loadTask.value
+        #expect(data.presentationRevision == revision)
         #expect(data.isSuccessful)
         #expect(data.latestValue == .available(42))
+        #expect(data.retryAction != nil)
 
         continuation.finish()
     }

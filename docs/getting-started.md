@@ -146,9 +146,8 @@ For a single throwing asynchronous operation, use:
 await entries.load(useCase.fetch)
 ```
 
-The operation follows the caller's task lifetime. It can update the same data as a source binding;
-accepted updates apply in arrival order. Cancellation settles its own loading transition without
-replacing later updates. See [Sources and lifecycle](sources-and-lifecycle.md) for adapters and
-model-owned source lifetimes.
+An already-cancelled task skips the operation. Loads and bound sources can update the same
+data in arrival order. Cancel an obsolete load's task to discard its result. See
+[Load one value](sources-and-lifecycle.md#load-one-value) for overlapping loads and cancellation.
 
 Next: [Presentation policies](presentation-policies.md) · [Source-backed data](source-backed-data.md)

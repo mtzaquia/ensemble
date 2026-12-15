@@ -196,12 +196,17 @@ await entries.load {
 }
 ```
 
-A load runs in the caller's task and leaves any source subscription intact. A returned value becomes
-the latest success; an error enters failure while preserving successful data. Loads and source results
-apply in arrival order. Loading tokens ensure cancellation of an older operation cannot clear a
-later operation's loading state or replace a newer result. A load does not install a retry action.
+A load runs in the caller's task. It leaves any source subscription and retry action intact.
+A returned value becomes the latest success. An error enters failure while preserving successful
+data. An already-cancelled caller skips the operation and leaves presentation unchanged.
 
-`reset()` changes presentation only. Releasing the owning model stops its sources. Cancel the task
-awaiting `load` to stop that one-shot operation.
+Overlapping loads and bound sources publish results in arrival order. If load A starts first
+and finishes after load B, A's result becomes current. Cancel A's task if its result is obsolete.
+`reset()` clears presentation and leaves pending work running.
+
+Cancellation is cooperative. If the operation ignores cancellation, `load` waits for it to
+finish and discards its value or error. Throwing `CancellationError` has the same effect.
+Cancellation restores the previous failure, successful value, or empty state only while that
+load still owns the loading transition. A newer load or source update stays untouched.
 
 Next: [Source-backed data and macros](source-backed-data.md) · [Diagnostics](diagnostics.md)
