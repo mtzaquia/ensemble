@@ -23,7 +23,7 @@
 import SwiftUI
 
 /// The origin of a value rendered by ``AsyncContent``.
-public enum AsyncContentSource: Hashable, Sendable {
+public nonisolated enum AsyncContentSource: Hashable, Sendable {
     /// The latest successful value, whether supplied directly or by a bound source.
     case latest
 

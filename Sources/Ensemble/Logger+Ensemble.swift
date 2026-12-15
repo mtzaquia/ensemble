@@ -26,7 +26,7 @@ import os
 /// Ensemble request operations and global diagnostic configuration.
 public enum Ensemble {
     /// The amount of lifecycle detail emitted by Ensemble in debug builds.
-    public enum DebugLogLevel: Equatable, Sendable {
+    public nonisolated enum DebugLogLevel: Equatable, Sendable {
         /// Disables lifecycle logs.
         case off
 

@@ -21,7 +21,7 @@
 //
 
 /// What prompted a request to refresh a source.
-public enum ViewDataReloadReason: Hashable, Sendable {
+public nonisolated enum ViewDataReloadReason: Hashable, Sendable {
     /// A refresh requested by the application, such as when a view reappears.
     ///
     /// Passing this explicitly to ``ViewData/reload(_:)`` requests a refresh even during
@@ -33,7 +33,7 @@ public enum ViewDataReloadReason: Hashable, Sendable {
 }
 
 /// The request Ensemble sends to a loadable producer.
-public enum ViewDataLoadRequest: Hashable, Sendable {
+public nonisolated enum ViewDataLoadRequest: Hashable, Sendable {
     /// Startup work for the selected identity. An explicit reload can take its place.
     case initial
 

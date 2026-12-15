@@ -65,7 +65,7 @@ private struct WeakViewDataPresentationObserver {
 ///
 /// Availability is independent of ``ViewData/phase``. Loading and failure can retain an available
 /// value, and an optional value can be available even when its successful result is `nil`.
-public enum ViewDataAvailability<Value> {
+public nonisolated enum ViewDataAvailability<Value> {
     /// There is no retained value.
     case unavailable
 
@@ -93,7 +93,7 @@ public final class ViewData<Value> {
     /// The current lifecycle phase of a ``ViewData`` value.
     public enum Phase {
         /// The case-only lifecycle identity of a ``ViewData`` phase.
-        public enum Kind: Equatable, Sendable {
+        public nonisolated enum Kind: Equatable, Sendable {
             /// No successful value has been supplied, or the state was explicitly cleared.
             case empty
 

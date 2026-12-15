@@ -27,7 +27,7 @@ import SwiftUI
 /// The default is ``always``. Both choices keep usable content during refresh.
 /// A visible failure view stays in place during retry until the next result.
 /// Retention applies to this view only.
-public enum AsyncContentRetention: Hashable, Sendable {
+public nonisolated enum AsyncContentRetention: Hashable, Sendable {
     /// Keep successful content after failure when available. Otherwise show the failure
     /// builder if supplied, or render nothing.
     case always
