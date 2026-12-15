@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+See [Moving from Ensemble 3.1](docs/migrating-from-3.1.md) for changes to existing calls,
+optional migrations and compatibility guidance.
+
 - `@ViewDataSource(make:)` now accepts streams of plain values and `ViewDataChange` directly,
   alongside Swift `Result`. Custom `receive:` adapters still take precedence.
 - Use `sink.set(value)` and `sink.fail(error)` in adapters and producers.

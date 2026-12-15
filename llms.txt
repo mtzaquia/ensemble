@@ -5,7 +5,7 @@
 ## Match the app’s version
 
 - Check the app’s `Package.resolved` or local checkout first. The [quick start](README.md#five-minute-start) works in both v3.1.0 and this checkout.
-- For [v3.1.0](https://github.com/mtzaquia/ensemble/tree/v3.1.0#readme), use the guides at that tag. It has `ViewDataLoadableSource`, `loading:` policies and `.phaseAnimation(_:)`.
+- For [v3.1.0](https://github.com/mtzaquia/ensemble/tree/v3.1.0#readme), use the guides at that tag. It has `ViewDataLoadableSource`, `loading:` policies and `.phaseAnimation(_:)`. When upgrading, [review changes to existing calls](docs/migrating-from-3.1.md) before replacing deprecated APIs.
 - The following advice covers [this development branch](CHANGELOG.md#unreleased). It adds direct value streams, `ViewDataProducer`, `ViewDataChange`, sink `set`, `fail`, `apply` and `replace`, `placeholder:`, `retaining:`, `.phaseTransition(_:)` and `.asyncContentAnimations(phase:content:)`. A call with only content and failure builders now retains usable content on failure. [Preserve older behavior](docs/presentation-policies.md#migrate-existing-calls) with `retaining: .unlessFailure`.
 
 ## Choose the smallest integration

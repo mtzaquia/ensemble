@@ -50,8 +50,8 @@ The five-minute example works with v3.1.0 and this checkout. Check the version i
 cover that release. This branch adds plain value streams, `ViewDataProducer`, new sink operations, `placeholder:`,
 `retaining:`, `.phaseTransition(_:)` and `.asyncContentAnimations(phase:content:)`.
 **A call with just content and failure builders now keeps usable content
-after a failed refresh.** See the [migration table](docs/presentation-policies.md#migrate-existing-calls)
-to keep the previous behavior.
+after a failed refresh.** See [Moving from Ensemble 3.1](docs/migrating-from-3.1.md)
+for the behavior changes and how to keep the previous presentation.
 
 ## Five-minute start
 
