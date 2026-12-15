@@ -107,7 +107,7 @@ private final class ContextModel {
             model.seedContext = SourceContext.name
             return .available(1)
         },
-        make: { model in model.values() },
+        stream: { model in model.values() },
         refresh: { model, _ in await model.refresh() },
         receive: { model, result, sink in
             model.receiveContexts.append(SourceContext.name)
@@ -137,7 +137,7 @@ private final class EntriesHarness {
 
     @ViewDataSource(
         initial: { _ in .available([1]) },
-        make: { (model: Self) in model.values() }
+        stream: { (model: Self) in model.values() }
     )
     var entries: ViewData<[Int]>
 

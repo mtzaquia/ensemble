@@ -27,20 +27,18 @@ import Testing
 @Suite("Public source declarations")
 @MainActor
 struct SourceTests {
-    @Test("One declaration accepts values, typed results and atomic changes")
+    @Test("Streams map plain values and typed results automatically")
     func automaticMapping() async {
         let model = Feed()
         defer { withExtendedLifetime(model) {} }
         #expect(model.scores.latestValue == .available([]))
         #expect(model.subscriptions == 0)
 
-        await Ensemble.reload(model.scores, model.optional, model.result, model.snapshot)
+        await Ensemble.reload(model.scores, model.optional, model.result)
         #expect(model.subscriptions == 1)
         #expect(model.scores.latestValue == .available([42]))
         #expect(model.optional.latestValue == .available(nil))
         #expect(model.result.latestValue == .available(42))
-        #expect(model.snapshot.latestValue == .available(13))
-        #expect(model.snapshot.phase.kind == .failure)
     }
 
     @Test("A result can be the value itself or an input to a custom adapter")
@@ -54,16 +52,26 @@ struct SourceTests {
         #expect(model.count.latestValue == .available(1))
     }
 
-    @Test("An unkeyed change stream can reset a previous success")
-    func changes() async {
+    @Test("A stream adapter can publish a value and error together")
+    func snapshot() async {
         let model = Feed()
         defer { withExtendedLifetime(model) {} }
-        let data = model.changes
-        await data.load { 7 }
+        let data = model.snapshot
         #expect(data.latestValue == .available(7))
         await data.reload()
-        #expect(model.changes.latestValue == .unavailable)
-        #expect(model.changes.phase.kind == .empty)
+        #expect(data.latestValue == .available(13))
+        #expect(data.phase.kind == .failure)
+    }
+
+    @Test("A typed sink can reset a value without supplying a replacement")
+    func invalidation() async {
+        let model = Feed()
+        defer { withExtendedLifetime(model) {} }
+        let data = model.invalidated
+        await data.load { [42] }
+        await data.reload()
+        #expect(data.phase.kind == .empty)
+        #expect(data.latestValue == .unavailable)
     }
 
     @Test("An already cancelled caller skips a one-shot operation")
@@ -81,6 +89,19 @@ struct SourceTests {
         #expect(!started)
         #expect(data.latestValue == .available(7))
         #expect(data.phase.kind == .success)
+    }
+
+    @Test("The label selects the lifecycle when a producer is also a sequence")
+    func dualSource() async {
+        let model = Feed()
+        defer { withExtendedLifetime(model) {} }
+        #expect(model.asStream.latestValue == .unavailable)
+        #expect(model.asProducer.latestValue == .available(7))
+        await model.asStream.reload()
+        #expect(model.asStream.latestValue == .available(42))
+        #expect(model.resultsStore.requests.isEmpty)
+        await model.asProducer.reload()
+        #expect(model.resultsStore.requests == [.initial])
     }
 
     @Test("A producer rechecks a dormant cache and receives distinct load requests")
@@ -112,6 +133,7 @@ private nonisolated func once<Element: Sendable>(_ element: Element) -> AsyncStr
 @MainActor
 private final class Feed {
     let store = Store()
+    let resultsStore = ResultStore()
     var selection = 1
     var subscriptions = 0
 
@@ -122,30 +144,35 @@ private final class Feed {
 
     func results() -> AsyncStream<Result<Int, FetchError>> { once(.success(42)) }
 
-    @ViewDataSource(initial: { _ in .available([]) }, make: { (model: Self) in model.values() })
+    @ViewDataSource(initial: { _ in .available([]) }, stream: { (model: Self) in model.values() })
     @ObservationIgnored var scores: ViewData<[Int]>
 
-    @ViewDataSource(id: \Self.selection, make: { _ in once(Int?.none) })
+    @ViewDataSource(id: \Self.selection, stream: { _ in once(Int?.none) })
     @ObservationIgnored var optional: ViewData<Int?>
 
-    @ViewDataSource(make: { (model: Self) in model.results() }, receive: nil)
+    @ViewDataSource(stream: { (model: Self) in model.results() }, receive: nil)
     @ObservationIgnored var result: ViewData<Int>
 
-    @ViewDataSource(make: { (_: Self) in once(ViewDataChange<Int>.reset) })
-    @ObservationIgnored var changes: ViewData<Int>
+    @ViewDataSource(
+        id: nil,
+        stream: { (_: Self) in once(()) },
+        receive: { (_, _, sink: ViewDataSink<[Int]>) in sink.reset() }
+    )
+    @ObservationIgnored var invalidated: ViewData<[Int]>
 
     @ViewDataSource(
         id: \Self.selection,
         initial: { _ in .available(7) },
-        make: { _ in once(ViewDataChange<Int>.snapshot(value: .available(13), error: FetchError.offline)) }
+        stream: { _ in once((score: 13, error: FetchError.offline)) },
+        receive: { _, update, sink in sink.replace(value: .available(update.score), error: update.error) }
     )
     @ObservationIgnored var snapshot: ViewData<Int>
 
-    @ViewDataSource(make: { (_: Self) in once(Result<Int, FetchError>.failure(.offline)) })
+    @ViewDataSource(stream: { (_: Self) in once(Result<Int, FetchError>.failure(.offline)) })
     @ObservationIgnored var payload: ViewData<Result<Int, FetchError>>
 
     @ViewDataSource(
-        make: { (model: Self) in model.results() },
+        stream: { (model: Self) in model.results() },
         receive: { _, result, sink in
             switch result {
             case .success(let value): sink.set(String(value))
@@ -156,16 +183,22 @@ private final class Feed {
     @ObservationIgnored var transformed: ViewData<String>
 
     @ViewDataSource(
-        id: \Self.selection, make: { $0.values() },
+        id: \Self.selection, stream: { $0.values() },
         receive: { _, values, sink in sink.receive(.success(values.count)) }
     )
     @ObservationIgnored var count: ViewData<Int>
 
-    @ViewDataSource(updates: { (model: Self) in model.store })
+    @ViewDataSource(producer: { (model: Self) in model.store })
     @ObservationIgnored var current: ViewData<Int>
 
-    @ViewDataSource(id: \Self.selection, updates: { $0.store })
+    @ViewDataSource(id: \Self.selection, producer: { $0.store })
     @ObservationIgnored var selected: ViewData<Int>
+
+    @ViewDataSource(stream: { (model: Self) in model.resultsStore })
+    @ObservationIgnored var asStream: ViewData<Int>
+
+    @ViewDataSource(producer: { (model: Self) in model.resultsStore })
+    @ObservationIgnored var asProducer: ViewData<Int>
 }
 
 @MainActor
@@ -179,13 +212,14 @@ private final class Store: ViewDataProducer {
 
 // These conformances must compile without a custom receiver. The sequence also uses
 // the public default for viewDataUpdates().
-private nonisolated struct ResultStore: ViewDataProducer, AsyncSequence {
+private nonisolated final class ResultStore: ViewDataProducer, AsyncSequence {
     typealias Element = Result<Int, FetchError>
-    var availability: ViewDataAvailability<Int> { .unavailable }
+    @MainActor private(set) var requests: [ViewDataLoadRequest] = []
+    var availability: ViewDataAvailability<Int> { .available(7) }
     func makeAsyncIterator() -> AsyncStream<Element>.Iterator {
         once(Element.success(42)).makeAsyncIterator()
     }
-    func viewDataLoad(_ request: ViewDataLoadRequest) async {}
+    @MainActor func viewDataLoad(_ request: ViewDataLoadRequest) async { requests.append(request) }
 }
 
 private struct SnapshotStore: ViewDataProducer {

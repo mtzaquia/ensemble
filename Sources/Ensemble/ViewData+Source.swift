@@ -33,38 +33,34 @@ extension ViewData {
         isolated deinit { data.binding?.cancel() }
     }
 
-    /// Returns the source storage owned by a generated macro property.
+    /// Creates source storage on the first read of a generated macro property.
     ///
-    /// On first access, the synchronous seed is evaluated once and the weak-owner binding is
-    /// installed without starting work. Later accesses return the
-    /// existing storage. Only the identity projection is tracked; source construction runs
-    /// outside that scope. Applications declare sources with `@ViewDataSource`.
+    /// Evaluates the synchronous seed and installs the weak-owner binding without starting work.
+    /// The generated getter reuses this storage on later reads. Only the identity projection
+    /// is tracked. Applications declare sources with `@ViewDataSource`.
     ///
     /// - Parameters:
-    ///   - existing: The storage previously created for the property, if any.
     ///   - owner: The model supplied to source callbacks without retaining it between calls.
     ///   - declaration: The macro-generated type and property name used in lifecycle diagnostics.
     ///   - id: The macro's identity projection, or a constant for a fixed source.
     ///   - initial: The successful availability to expose on first access; nil starts unavailable.
-    ///   - make: A prompt, untracked factory that builds the selected source.
+    ///   - stream: A prompt, untracked factory that builds the selected source.
     ///   - refresh: The hot producer's refresh action, which receives the owner and reload reason.
     ///   - allowsReload: Whether programmatic reload and failure retry are enabled.
     ///   - receive: Translates an element using the owner and a connection-scoped sink.
     public static func _source<Owner: AnyObject, ID: Equatable, Source: AsyncSequence>(
-        _ existing: _Source?,
         owner: Owner,
         declaration: String,
         id: @escaping @MainActor (Owner) -> ID,
         initial: (@MainActor (Owner) -> ViewDataAvailability<Value>)?,
-        make: @escaping @MainActor (Owner) -> Source,
+        stream: @escaping @MainActor (Owner) -> Source,
         refresh: (@MainActor (Owner, ViewDataReloadReason) async -> Void)?,
         allowsReload: Bool,
         receive: @escaping @MainActor (Owner, Source.Element, ViewDataSink<Value>) -> Void
     ) -> _Source {
-        if let existing { return existing }
         let data = ViewData(initial?(owner) ?? .unavailable)
         data.binding = ViewDataBinding(
-            destination: data, owner: owner, declaration: declaration, id: id, make: make, refresh: refresh,
+            destination: data, owner: owner, declaration: declaration, id: id, stream: stream, refresh: refresh,
             allowsReload: allowsReload, receive: receive
         )
         return _Source(data)
@@ -72,62 +68,21 @@ extension ViewData {
 
     /// Returns the macro-owned storage for a loadable producer, seeded on first access.
     ///
-    /// Applications declare these sources with `@ViewDataSource(updates:)`.
+    /// Applications declare these sources with `@ViewDataSource(producer:)`.
     public static func _source<Owner: AnyObject, ID: Equatable, Source: ViewDataProducer<Value>>(
-        _ existing: _Source?,
         owner: Owner,
         declaration: String,
         id: @escaping @MainActor (Owner) -> ID,
-        updates: @escaping @MainActor (Owner) -> Source
+        producer: @escaping @MainActor (Owner) -> Source
     ) -> _Source {
-        loadableSource(existing, owner: owner, declaration: declaration, id: id,
-                       refreshDormantSeed: true, updates: updates)
-    }
-
-    private static func loadableSource<Owner: AnyObject, ID: Equatable, Source: ViewDataProducer<Value>>(
-        _ existing: _Source?,
-        owner: Owner,
-        declaration: String,
-        id: @escaping @MainActor (Owner) -> ID,
-        refreshDormantSeed: Bool,
-        updates: @escaping @MainActor (Owner) -> Source
-    ) -> _Source {
-        if let existing { return existing }
         let initialID = id(owner)
-        let source = updates(owner)
+        let source = producer(owner)
         let data = ViewData(source.availability)
         data.binding = ViewDataBinding(
             destination: data, owner: owner, declaration: declaration, id: id, initialID: initialID,
-            source: source, refreshDormantSeed: refreshDormantSeed, updates: updates
+            source: source, producer: producer
         )
         return _Source(data)
-    }
-
-    /// Adapts producers declared using the original 3.x protocol.
-    @available(*, deprecated, message: "Migrate the producer to ViewDataProducer.")
-    public static func _source<Owner: AnyObject, ID: Equatable, Source: ViewDataLoadableSource<Value>>(
-        _ existing: _Source?,
-        owner: Owner,
-        declaration: String,
-        id: @escaping @MainActor (Owner) -> ID,
-        updates: @escaping @MainActor (Owner) -> Source
-    ) -> _Source {
-        loadableSource(existing, owner: owner, declaration: declaration, id: id, refreshDormantSeed: false) {
-            LegacyProducer(source: updates($0))
-        }
-    }
-
-    /// Returns storage for callers generated by earlier versions of the macro.
-    @available(*, deprecated, message: "The receive: closure is ignored. The source's viewDataReceive(_:into:) applies each element.")
-    public static func _source<Owner: AnyObject, ID: Equatable, Source: ViewDataLoadableSource<Value>>(
-        _ existing: _Source?,
-        owner: Owner,
-        declaration: String,
-        id: @escaping @MainActor (Owner) -> ID,
-        updates: @escaping @MainActor (Owner) -> Source,
-        receive _: (@MainActor (Owner, Source.Updates.Element, ViewDataSink<Value>) -> Void)?
-    ) -> _Source {
-        _source(existing, owner: owner, declaration: declaration, id: id, updates: updates)
     }
 
     /// Requests the model-owned source's connection.
@@ -150,10 +105,10 @@ extension ViewData {
     ///
     /// This connects the source if needed. The declaration determines what the call awaits.
     ///
-    /// - `make:` waits for the sequence to finish. The first reload for an identity can
+    /// - `stream:` waits for the sequence to finish. The first reload for an identity can
     ///   join its pending sequence before it delivers an update. Later reloads resubscribe.
-    /// - `make:refresh:` awaits the refresh action with `.automatic`.
-    /// - `updates:` starts or joins the producer's `.initial` request. After startup it
+    /// - `stream:refresh:` awaits the refresh action with `.automatic`.
+    /// - `producer:` starts or joins the producer's `.initial` request. After startup it
     ///   awaits `.reload(.automatic)` on the same producer.
     ///
     /// Streamed updates can arrive after a refresh or producer action returns. Cancellation

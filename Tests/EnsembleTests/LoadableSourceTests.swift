@@ -75,7 +75,7 @@ struct LoadableSourceTests {
         try await callers.wait(.finished(0))
         try await callers.wait(.finished(1))
         #expect(model.producers.count == 1)
-        #expect(source.availabilityReads == 1)
+        #expect(source.availabilityReads == 2)
         #expect(data.latestValue == .available(8))
     }
 
@@ -225,7 +225,7 @@ struct LoadableSourceTests {
         #expect(source.requests == [.initial, .reload(.userInitiated)])
         #expect(source.subscriptionAtRequest == [1, 2])
         #expect(model.producers.count == 1)
-        #expect(source.availabilityReads == 1)
+        #expect(source.availabilityReads == 2)
         source.finishLoad(1)
     }
 
@@ -309,18 +309,6 @@ struct LoadableSourceTests {
         #expect(data.latestValue == .available(7))
         #expect(data.retryAction == nil)
         #expect(source.requests == [.initial, .reload(.userInitiated)])
-    }
-
-    @Test("Deprecated loadable adapters defer to the producer", arguments: [false, true])
-    func ignoresDeprecatedAdapter(keyed: Bool) async throws {
-        let model = LoadableModel()
-        defer { withExtendedLifetime(model) {} }
-        let data = keyed ? model.keyedAdapted : model.adapted
-        let source = try #require(model.producers.first)
-        try await load(data, source: source, at: 0)
-        try await observeChange(in: data) { source.send(.outcome(.success(42))) }
-        #expect(model.received.isEmpty)
-        #expect(data.latestValue == .available(42))
     }
 
     @Test("A producer without replay can change its cache before the first subscription", arguments: [
@@ -570,7 +558,6 @@ struct LoadableSourceTests {
 private final class LoadableModel {
     var id = 0
     @ObservationIgnored private(set) var producers: [LoadProducer<Int>] = []
-    @ObservationIgnored var received: [Int] = []
     let events = LoadEvents()
     let hotEvents = LoadEvents()
     let hotUpdates = AsyncStream<Result<String, Offline>>.makeStream()
@@ -579,24 +566,11 @@ private final class LoadableModel {
 
     init(seeds: [Int: ViewDataAvailability<Int>] = [:]) { self.seeds = seeds }
 
-    @ViewDataSource(id: \.id, updates: { (model: Self) in model.makeProducer() })
+    @ViewDataSource(id: \.id, producer: { (model: Self) in model.makeProducer() })
     @ObservationIgnored var data: ViewData<Int>
 
     @ViewDataSource(
-        updates: { (model: Self) in model.makeProducer() },
-        receive: { model, element, sink in model.applyLegacyAdapter(element, into: sink) }
-    )
-    @ObservationIgnored var adapted: ViewData<Int>
-
-    @ViewDataSource(
-        id: \.id,
-        updates: { (model: Self) in model.makeProducer() },
-        receive: { model, element, sink in model.applyLegacyAdapter(element, into: sink) }
-    )
-    @ObservationIgnored var keyedAdapted: ViewData<Int>
-
-    @ViewDataSource(
-        make: { (model: Self) in model.hotUpdates.stream },
+        stream: { (model: Self) in model.hotUpdates.stream },
         refresh: { model, reason in
             model.hotReasons.append(reason)
             model.hotEvents.record(.finished(model.hotReasons.count - 1))
@@ -609,13 +583,6 @@ private final class LoadableModel {
         producers.append(producer)
         events.record(.started(producers.count - 1))
         return producer
-    }
-
-    private func applyLegacyAdapter(_ element: NativeUpdate<Int>, into sink: ViewDataSink<Int>) {
-        if case .outcome(.success(let value)) = element {
-            received.append(value)
-            sink.receive(Result<Int, Never>.success(value * 2))
-        }
     }
 }
 
@@ -630,23 +597,23 @@ private final class SnapshotModel {
     let payloads = AsyncStream<Int?>.makeStream()
     let outcomes = AsyncStream<Result<Int, Offline>>.makeStream()
 
-    @ViewDataSource(updates: { (model: Self) in ValueProducer(stream: model.payloads.stream) })
+    @ViewDataSource(producer: { (model: Self) in ValueProducer(stream: model.payloads.stream) })
     @ObservationIgnored
     var values: ViewData<Int?>
 
-    @ViewDataSource(updates: { (model: Self) in ResultProducer(stream: model.outcomes.stream) })
+    @ViewDataSource(producer: { (model: Self) in ResultProducer(stream: model.outcomes.stream) })
     @ObservationIgnored
     var results: ViewData<Int>
 
-    @ViewDataSource(id: \.sourceID, updates: { (model: Self) in model.source })
+    @ViewDataSource(id: \.sourceID, producer: { (model: Self) in model.source })
     @ObservationIgnored
     var data: ViewData<Int?>
 
-    @ViewDataSource(updates: { (model: Self) in NativeProducer(stream: model.changes.stream) })
+    @ViewDataSource(producer: { (model: Self) in NativeProducer(stream: model.changes.stream) })
     @ObservationIgnored
     var native: ViewData<Int>
 
-    @ViewDataSource(updates: { (model: Self) in FilteredProducer(stream: model.numbers.stream) })
+    @ViewDataSource(producer: { (model: Self) in FilteredProducer(stream: model.numbers.stream) })
     @ObservationIgnored
     var filtered: ViewData<Int>
 }
@@ -716,11 +683,11 @@ private final class CompoundLoadModel {
     var source = CompoundLoadProducer()
     var sourceID: ObjectIdentifier { ObjectIdentifier(source) }
 
-    @ViewDataSource(id: \.sourceID, updates: { (model: Self) in model.source })
+    @ViewDataSource(id: \.sourceID, producer: { (model: Self) in model.source })
     @ObservationIgnored var data: ViewData<Int>
 }
 
-private final class CompoundLoadProducer: ViewDataLoadableSource {
+private final class CompoundLoadProducer: ViewDataProducer {
     enum Update: Sendable {
         case value(Int)
         case failedRefresh(retaining: Int, Offline)
@@ -734,22 +701,15 @@ private final class CompoundLoadProducer: ViewDataLoadableSource {
     var availability: ViewDataAvailability<Int> { .unavailable }
     func viewDataUpdates() -> AsyncStream<Update> { updates.stream }
 
-    func viewDataUpdate(for element: Update) -> ViewDataUpdate<Int> {
-        switch element {
-        case .value(let value): .result(.success(value))
-        case .failedRefresh(_, let error): .result(.failure(error))
-        }
-    }
-
     func viewDataReceive(_ element: Update, into sink: ViewDataSink<Int>) {
-        if case .failedRefresh(let value, _) = element {
-            sink.receive(Result<Int, Never>.success(value))
-            sink.receive(viewDataUpdate(for: element))
+        switch element {
+        case .value(let value):
+            sink.set(value)
+        case .failedRefresh(let value, let error):
+            sink.replace(value: .available(value), error: error)
             lastSink = sink
             didReceiveFailure?()
             events.record(.finished(0))
-        } else {
-            sink.receive(viewDataUpdate(for: element))
         }
     }
 
@@ -782,8 +742,8 @@ private final class LoadProducer<Value: Sendable> {
     func endSubscription(throwing error: any Error) { continuation?.finish(throwing: error) }
 }
 
-// A 3.x client can add a conditional conformance to its existing generic producer.
-extension LoadProducer: ViewDataLoadableSource where Value: Equatable {
+// A client can add a conditional conformance to its existing generic producer.
+extension LoadProducer: ViewDataProducer where Value: Equatable {
     var availability: ViewDataAvailability<Value> {
         availabilityReads += 1
         return seed
@@ -800,10 +760,10 @@ extension LoadProducer: ViewDataLoadableSource where Value: Equatable {
         return stream
     }
 
-    func viewDataUpdate(for element: NativeUpdate<Value>) -> ViewDataUpdate<Value> {
+    func viewDataReceive(_ element: NativeUpdate<Value>, into sink: ViewDataSink<Value>) {
         switch element {
-        case .outcome(let result): .result(result)
-        case .invalidate: .reset
+        case .outcome(let result): sink.receive(result)
+        case .invalidate: sink.reset()
         }
     }
 

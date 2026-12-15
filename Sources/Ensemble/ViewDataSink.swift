@@ -22,7 +22,7 @@
 
 /// Applies a source-specific binding update to presentation state.
 ///
-/// Ensemble supplies a sink to a loadable producer or a `@ViewDataSource(make:)` adapter.
+/// Ensemble supplies a sink to a loadable producer or a `@ViewDataSource(stream:)` adapter.
 /// Its actions are ignored after source inputs change or the connection is cancelled.
 @MainActor
 public struct ViewDataSink<Value> {
@@ -77,15 +77,6 @@ public struct ViewDataSink<Value> {
         apply(.result(result))
     }
 
-    /// Applies a loadable source's result or reset.
-    @available(*, deprecated, message: "Use apply(_:) with ViewDataChange.")
-    public func receive(_ update: ViewDataUpdate<Value>) {
-        switch update {
-        case .result(let result): receive(result)
-        case .reset: reset()
-        }
-    }
-
     /// Returns presentation state to empty without ending the binding.
     public func reset() {
         apply(.reset)
@@ -93,14 +84,11 @@ public struct ViewDataSink<Value> {
 }
 
 // The macro expands in the caller's module. Keep overload selection on the typed sink
-// so a Result or ViewDataChange can itself be the destination's value.
+// so a Result can itself be the destination's value.
 extension ViewDataSink {
     /// Forwards a plain source element from a generated `@ViewDataSource` adapter.
     public func _receive(_ value: Value) { set(value) }
 
     /// Forwards a result from a generated `@ViewDataSource` adapter.
     public func _receive<Failure: Error>(_ result: Result<Value, Failure>) { receive(result) }
-
-    /// Forwards a presentation change from a generated `@ViewDataSource` adapter.
-    public func _receive(_ change: ViewDataChange<Value>) { apply(change) }
 }

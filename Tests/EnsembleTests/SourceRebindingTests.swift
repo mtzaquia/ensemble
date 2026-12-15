@@ -232,7 +232,7 @@ private final class RebindingModel {
     @ViewDataSource(
         id: \.connectionID,
         initial: { (model: Self) in .available(model.seedInput) },
-        make: { (model: Self) in model.source.values(for: model.selectedQuery) },
+        stream: { (model: Self) in model.source.values(for: model.selectedQuery) },
         refresh: { model, _ in
             _ = model.callbackInput
             model.source.refresh(for: model.selectedQuery)
@@ -250,7 +250,7 @@ private final class RebindingModel {
     @ViewDataSource(
         id: \.connectionID,
         initial: { (model: Self) in .available(model.seedInput) },
-        make: { (model: Self) in model.source.values(for: model.selectedQuery) },
+        stream: { (model: Self) in model.source.values(for: model.selectedQuery) },
         allowsReload: false
     )
     @ObservationIgnored
@@ -259,7 +259,7 @@ private final class RebindingModel {
     @ViewDataSource(
         id: \.connectionID,
         initial: { (model: Self) in .available(model.seedInput) },
-        make: { (model: Self) in model.source.values(for: model.selectedQuery) },
+        stream: { (model: Self) in model.source.values(for: model.selectedQuery) },
         refresh: { model, _ in model.source.refresh(for: model.selectedQuery) },
         allowsReload: false
     )

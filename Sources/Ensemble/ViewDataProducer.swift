@@ -58,11 +58,11 @@ extension ViewDataChange: Sendable where Value: Sendable {}
 
 /// A source that owns its cache, update sequence, and loading policy.
 ///
-/// Return a producer from `@ViewDataSource(updates:)`. The default receiver handles streams
+/// Return a producer from `@ViewDataSource(producer:)`. The default receiver handles streams
 /// of `Value`, `Result<Value, Failure>`, or ``ViewDataChange``. Implement ``viewDataReceive(_:into:)``
 /// to adapt custom elements, filter updates, or publish several changes.
 ///
-/// For a sequence alone, use `@ViewDataSource(make:)` with the same default mappings.
+/// For a sequence of values or Swift results alone, use `@ViewDataSource(stream:)`.
 /// A producer that also conforms to `AsyncSequence` can use itself as its update sequence.
 public nonisolated protocol ViewDataProducer<Value> {
     /// The successful value presented by the destination's ``ViewData``.

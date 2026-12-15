@@ -46,7 +46,7 @@ final class SourceFixture<Value, Source: AsyncSequence> {
     @ViewDataSource(
         id: \.sourceID,
         initial: { (model: Self) in model.initial },
-        make: { model in model.factory() },
+        stream: { model in model.factory() },
         receive: { model, element, sink in model.adapter(model, element, sink) }
     )
     private var cold: ViewData<Value>
@@ -54,7 +54,7 @@ final class SourceFixture<Value, Source: AsyncSequence> {
     @ViewDataSource(
         id: \.sourceID,
         initial: { (model: Self) in model.initial },
-        make: { model in model.factory() },
+        stream: { model in model.factory() },
         refresh: { model, _ in await model.refreshAction?() },
         receive: { model, element, sink in model.adapter(model, element, sink) }
     )
@@ -63,7 +63,7 @@ final class SourceFixture<Value, Source: AsyncSequence> {
     @ViewDataSource(
         id: \.sourceID,
         initial: { (model: Self) in model.initial },
-        make: { model in model.factory() },
+        stream: { model in model.factory() },
         allowsReload: false,
         receive: { model, element, sink in model.adapter(model, element, sink) }
     )

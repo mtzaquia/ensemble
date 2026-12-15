@@ -74,7 +74,7 @@ struct ScreenReplacementExample: View {
 
 @Observable
 private final class ScreenReplacementViewModel {
-    @ViewDataSource(make: { (model: Self) in model.useCase.values() })
+    @ViewDataSource(stream: { (model: Self) in model.useCase.values() })
     @ObservationIgnored
     var entries: ViewData<[SampleEntry]>
 

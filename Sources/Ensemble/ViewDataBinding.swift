@@ -89,7 +89,7 @@ final class ViewDataBinding<Value> {
         owner: Owner,
         declaration: String,
         id: @escaping @MainActor (Owner) -> ID,
-        make: @escaping @MainActor (Owner) -> Source,
+        stream: @escaping @MainActor (Owner) -> Source,
         refresh: (@MainActor (Owner, ViewDataReloadReason) async -> Void)?,
         allowsReload: Bool,
         receive: @escaping @MainActor (Owner, Source.Element, ViewDataSink<Value>) -> Void
@@ -103,7 +103,7 @@ final class ViewDataBinding<Value> {
         } else {
             reloadBehavior = .resubscribe
         }
-        let connect = Self.subscription(make: { [weak owner] in owner.map(make) }) { [weak owner] element, sink in
+        let connect = Self.subscription(make: { [weak owner] in owner.map(stream) }) { [weak owner] element, sink in
             guard let owner else { return }
             receive(owner, element, sink)
         }
@@ -118,8 +118,7 @@ final class ViewDataBinding<Value> {
         id: @escaping @MainActor (Owner) -> ID,
         initialID: ID,
         source: Source,
-        refreshDormantSeed: Bool,
-        updates: @escaping @MainActor (Owner) -> Source
+        producer: @escaping @MainActor (Owner) -> Source
     ) {
         let prepare: @MainActor (Source) -> LoadableSource = { [weak owner] source in
             LoadableSource(
@@ -141,7 +140,7 @@ final class ViewDataBinding<Value> {
         ) { [weak owner] binding, connection in
             if binding.loadableSource == nil {
                 guard let owner else { return false }
-                let source = updates(owner)
+                let source = producer(owner)
                 let availability = source.availability
                 guard binding.accepts(connection) else { return true }
                 binding.loadableSource = prepare(source)
@@ -153,7 +152,7 @@ final class ViewDataBinding<Value> {
         loadableSource = prepare(source)
         // Only the producer created by a passive first read can spend time dormant.
         // Replacements are already seeded when the new identity connects.
-        if refreshDormantSeed { loadableSource?.dormantSeed = { source.availability } }
+        loadableSource?.dormantSeed = { source.availability }
     }
 
     private init<Owner: AnyObject, ID: Equatable>(

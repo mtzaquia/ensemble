@@ -98,7 +98,7 @@ private final class LoadableEntriesModel {
 
     @ViewDataSource(
         id: \Self.isWorkAccount,
-        updates: { LoadableEntriesProducer(isWorkAccount: $0.isWorkAccount) }
+        producer: { LoadableEntriesProducer(isWorkAccount: $0.isWorkAccount) }
     )
     @ObservationIgnored
     var entries: ViewData<[SampleEntry]>

@@ -33,7 +33,7 @@ struct ViewDataSourceMacroTests {
         assertMacroExpansion(
             """
             class Model {
-                @ViewDataSource(\(keyed ? "id: \\.filterID, " : "")make: { (model: Self) in model.values() }\(adapter))
+                @ViewDataSource(\(keyed ? "id: \\.filterID, " : "")stream: { (model: Self) in model.values() }\(adapter))
                 var value: ViewData<Int>
             }
             """,
@@ -45,14 +45,13 @@ struct ViewDataSourceMacroTests {
                             return _value.data
                         }
                         let __macro_local_4datafMu_ = ViewData<Int>._source(
-                            nil,
                             owner: self,
                             declaration: "Model.value",
                             id: {\(keyed ? "" : " _ in")
                                 \(keyed ? "$0 [keyPath: \\.filterID]" : "false")
                             },
                             initial: nil,
-                            make: { (model: Model) in
+                            stream: { (model: Model) in
                                 model.values()
                             },
                             refresh: nil,
@@ -81,7 +80,7 @@ struct ViewDataSourceMacroTests {
             class Model {
                 @ViewDataSource(
                     \(keyed ? "id: \\.filterID,\n        " : "")initial: { (model: Self) in model.initial() },
-                    make: { model in model.values() },
+                    stream: { model in model.values() },
                     refresh: { model, _ in await model.reload() },
                     allowsReload: false,
                     receive: { (model: Self, result, sink) in model.receive(result, sink: sink) }
@@ -97,7 +96,6 @@ struct ViewDataSourceMacroTests {
                             return _value.data
                         }
                         let __macro_local_4datafMu_ = ViewData<Int>._source(
-                            nil,
                             owner: self,
                             declaration: "Model.value",
                             id: {\(keyed ? "" : " _ in")
@@ -106,7 +104,7 @@ struct ViewDataSourceMacroTests {
                             initial: { (model: Model) in
                                 model.initial()
                             },
-                            make: { model in
+                            stream: { model in
                                 model.values()
                             },
                             refresh: { model, _ in
@@ -130,15 +128,13 @@ struct ViewDataSourceMacroTests {
         )
     }
 
-    @Test("Loadable sources forward only the producer", arguments: [
-        "", ", receive: nil", ", receive: { _, _, sink in sink.reset() }",
-        ", receive: { _, _, _ in self.ignored() }",
-    ], [false, true])
-    func loadableExpansion(_ adapter: String, _ keyed: Bool) {
+    @Test("Producers accept a key path or a fixed identity", arguments: ["", "id: nil, ", "id: \\.filterID, "])
+    func producerExpansion(_ identity: String) {
+        let keyed = identity.contains("filterID")
         assertMacroExpansion(
             """
             class Model {
-                @ViewDataSource(\(keyed ? "id: \\.filterID, " : "")updates: { (model: Self) in model.producer() }\(adapter))
+                @ViewDataSource(\(identity)producer: { (model: Self) in model.producer() })
                 var value: ViewData<Int>
             }
             """,
@@ -150,13 +146,12 @@ struct ViewDataSourceMacroTests {
                             return _value.data
                         }
                         let __macro_local_4datafMu_ = ViewData<Int>._source(
-                            nil,
                             owner: self,
                             declaration: "Model.value",
                             id: {\(keyed ? "" : " _ in")
                                 \(keyed ? "$0 [keyPath: \\.filterID]" : "false")
                             },
-                            updates: { (model: Model) in
+                            producer: { (model: Model) in
                                 model.producer()
                             }
                         )
@@ -173,12 +168,15 @@ struct ViewDataSourceMacroTests {
         )
     }
 
-    @Test("Rejects a separate seed for a loadable producer")
-    func rejectsLoadableSeed() {
+    @Test("Rejects a separate seed or receiver for a producer", arguments: [
+        ("initial", "seeds from the producer's availability"),
+        ("receive", "maps elements in the producer's viewDataReceive(_:into:)"),
+    ])
+    func rejectsProducerOverride(label: String, message: String) {
         assertMacroExpansion(
             """
             class Model {
-                @ViewDataSource(initial: nil, updates: { (model: Self) in model.producer() })
+                @ViewDataSource(\(label): nil, producer: { (model: Self) in model.producer() })
                 var value: ViewData<Int>
             }
             """,
@@ -189,7 +187,7 @@ struct ViewDataSourceMacroTests {
             """,
             diagnostics: [
                 DiagnosticSpec(
-                    message: "@ViewDataSource(updates:) seeds from the producer's availability",
+                    message: "@ViewDataSource(producer:) \(message)",
                     line: 2, column: 21
                 ),
             ],
@@ -199,14 +197,14 @@ struct ViewDataSourceMacroTests {
     }
 
     @Test("Rejects direct instance captures, including seeds and nested callbacks", arguments: [
-        "updates: { (model: Model) in self.producer() }",
-        "make: { (model: Model) in self.values() }",
-        "make: { [weak self] (model: Model) in model.values() }",
-        "make: { (model: Model) in model.values { self.reload() } }",
-        "make: { (model: Model) in super.values() }",
-        "make: { (model: Model) in model.values() }, refresh: { model, _ in self.reload() }",
-        "make: { (model: Model) in model.values() }, receive: { _, value, sink in self.apply(value) }",
-        "initial: { (model: Model) in self.initial() }, make: { model in model.values() }",
+        "producer: { (model: Model) in self.producer() }",
+        "stream: { (model: Model) in self.values() }",
+        "stream: { [weak self] (model: Model) in model.values() }",
+        "stream: { (model: Model) in model.values { self.reload() } }",
+        "stream: { (model: Model) in super.values() }",
+        "stream: { (model: Model) in model.values() }, refresh: { model, _ in self.reload() }",
+        "stream: { (model: Model) in model.values() }, receive: { _, value, sink in self.apply(value) }",
+        "initial: { (model: Model) in self.initial() }, stream: { model in model.values() }",
     ])
     func instanceCapture(_ arguments: String) {
         let token = arguments.range(of: "self") ?? arguments.range(of: "super")!
@@ -237,7 +235,7 @@ struct ViewDataSourceMacroTests {
         assertMacroExpansion(
             """
             class Model {
-                @ViewDataSource(id: \(expression), make: { (model: Self) in model.values() })
+                @ViewDataSource(id: \(expression), stream: { (model: Self) in model.values() })
                 var value: ViewData<Int>
             }
             """,
@@ -257,7 +255,7 @@ struct ViewDataSourceMacroTests {
 
     @Test("Identity subscripts cannot capture instance self")
     func identityCapture() {
-        let arguments = "id: \\.items[self.index], make: { (model: Model) in model.values() }"
+        let arguments = "id: \\.items[self.index], stream: { (model: Model) in model.values() }"
         let token = arguments.range(of: "self")!
         assertMacroExpansion(
             """
@@ -286,7 +284,7 @@ struct ViewDataSourceMacroTests {
         assertMacroExpansion(
             """
             class Model {
-                @ViewDataSource(make: factory)
+                @ViewDataSource(stream: factory)
                 var value: ViewData<Int>
             }
             """,
@@ -297,7 +295,7 @@ struct ViewDataSourceMacroTests {
             """,
             diagnostics: [DiagnosticSpec(
                 message: "@ViewDataSource callbacks must be inline closures so their captures can be checked",
-                line: 2, column: 27
+                line: 2, column: 29
             )],
             macroSpecs: ["ViewDataSource": MacroSpec(type: ViewDataSourceMacro.self)],
             failureHandler: { Issue.record(Comment(rawValue: $0.message)) }
@@ -309,7 +307,7 @@ struct ViewDataSourceMacroTests {
         assertMacroExpansion(
             """
             class Model {
-                @ViewDataSource(make: factory)
+                @ViewDataSource(stream: factory)
                 let value: ViewData<Int>
             }
             """,
@@ -329,8 +327,8 @@ struct ViewDataSourceMacroTests {
 
     @Test("Directs property initializers to the declaration's seed form", arguments: [false, true])
     func propertyInitializer(_ loadable: Bool) {
-        let factory = loadable ? "updates: { (model: Self) in model.producer() }"
-            : "make: { (model: Self) in model.values() }"
+        let factory = loadable ? "producer: { (model: Self) in model.producer() }"
+            : "stream: { (model: Self) in model.values() }"
         let message = loadable ? "Supply the seed through the loadable producer's availability"
             : "Supply a seed with @ViewDataSource(initial:), not a property initializer"
         assertMacroExpansion(

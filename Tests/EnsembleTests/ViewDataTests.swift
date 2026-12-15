@@ -1129,6 +1129,6 @@ private final class CaptureSource {
 
 private final class CaptureOwner {
     let source = CaptureSource()
-    @ViewDataSource(make: { (model: Self) in model.source.values() })
+    @ViewDataSource(stream: { (model: Self) in model.source.values() })
     var entries: ViewData<Int>
 }

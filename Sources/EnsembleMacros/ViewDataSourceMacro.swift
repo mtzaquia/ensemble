@@ -76,7 +76,7 @@ private final class OwnerParameterRewriter: SyntaxRewriter {
 
 /// Expands a source property into private storage and lazy source configuration.
 public struct ViewDataSourceMacro: AccessorMacro, PeerMacro {
-    private static let callbackLabels = ["initial", "make", "refresh", "updates", "receive"]
+    private static let callbackLabels = ["initial", "stream", "refresh", "producer", "receive"]
 
     private static func isViewData(_ type: TypeSyntax) -> Bool {
         if let identifier = type.as(IdentifierTypeSyntax.self) {
@@ -113,7 +113,7 @@ public struct ViewDataSourceMacro: AccessorMacro, PeerMacro {
         if let initializer = binding.initializer {
             let message: String
             if case .argumentList(let arguments) = attribute.arguments,
-               arguments.contains(where: { $0.label?.text == "updates" }) {
+               arguments.contains(where: { $0.label?.text == "producer" }) {
                 message = "Supply the seed through the loadable producer's availability"
             } else {
                 message = "Supply a seed with @ViewDataSource(initial:), not a property initializer"
@@ -153,16 +153,24 @@ public struct ViewDataSourceMacro: AccessorMacro, PeerMacro {
 
     private static func validatedArguments(_ node: AttributeSyntax) throws -> [LabeledExprSyntax] {
         guard case .argumentList(let list) = node.arguments else { return [] }
-        var arguments = Array(list)
-        if arguments.contains(where: { $0.label?.text == "updates" }) {
+        // A literal id is emitted into the typed getter, where _source checks ID: Equatable.
+        // Omitted and explicitly nil identities both select a fixed subscription.
+        let arguments = Array(list).filter {
+            !($0.label?.text == "id" && $0.expression.is(NilLiteralExprSyntax.self))
+        }
+        if arguments.contains(where: { $0.label?.text == "producer" }) {
             if let initial = arguments.first(where: { $0.label?.text == "initial" }) {
                 throw DiagnosticsError(diagnostics: [Diagnostic(
                     node: Syntax(initial),
-                    message: SourceDiagnostic(message: "@ViewDataSource(updates:) seeds from the producer's availability")
+                    message: SourceDiagnostic(message: "@ViewDataSource(producer:) seeds from the producer's availability")
                 )])
             }
-            // The 3.x producer adapter is ignored, including its captures.
-            arguments.removeAll { $0.label?.text == "receive" }
+            if let receiver = arguments.first(where: { $0.label?.text == "receive" }) {
+                throw DiagnosticsError(diagnostics: [Diagnostic(
+                    node: Syntax(receiver),
+                    message: SourceDiagnostic(message: "@ViewDataSource(producer:) maps elements in the producer's viewDataReceive(_:into:)")
+                )])
+            }
         }
         if let identity = arguments.first(where: { $0.label?.text == "id" }) {
             guard identity.expression.is(KeyPathExprSyntax.self) else {
@@ -181,7 +189,7 @@ public struct ViewDataSourceMacro: AccessorMacro, PeerMacro {
             }
         }
         for argument in arguments where callbackLabels.contains(argument.label?.text ?? "") {
-            if argument.label?.text != "make", argument.label?.text != "updates",
+            if argument.label?.text != "stream", argument.label?.text != "producer",
                argument.expression.is(NilLiteralExprSyntax.self) { continue }
             guard let closure = argument.expression.as(ClosureExprSyntax.self) else {
                 throw DiagnosticsError(diagnostics: [Diagnostic(
@@ -234,14 +242,14 @@ public struct ViewDataSourceMacro: AccessorMacro, PeerMacro {
             identity = "{ _ in false }"
         }
         let sourceArguments: String
-        if let updates = args["updates"] {
-            sourceArguments = "updates: \(updates)"
-        } else if let make = args["make"] {
+        if let producer = args["producer"] {
+            sourceArguments = "producer: \(producer)"
+        } else if let stream = args["stream"] {
             let receive = args["receive"].flatMap { $0 == "nil" ? nil : $0 }
                 ?? "{ _, element, sink in sink._receive(element) }"
             sourceArguments = """
             initial: \(args["initial"] ?? "nil"),
-            make: \(make),
+            stream: \(stream),
             refresh: \(args["refresh"] ?? "nil"),
             allowsReload: \(args["allowsReload"] ?? "true"),
             receive: \(receive)
@@ -256,7 +264,6 @@ public struct ViewDataSourceMacro: AccessorMacro, PeerMacro {
                     return _\(raw: name).data
                 }
                 let \(data) = \(raw: type)._source(
-                    nil,
                     owner: self,
                     declaration: \(declaration),
                     id: \(raw: identity),

@@ -291,7 +291,7 @@ private final class SourceModel {
     @ViewDataSource(
         id: \Self.sourceID,
         initial: { $0.initial },
-        make: { $0.useCase.values() },
+        stream: { $0.useCase.values() },
         refresh: { model, _ in model.useCase.reload() }
     )
     @ObservationIgnored
@@ -300,7 +300,7 @@ private final class SourceModel {
     @ViewDataSource(
         id: \.sourceID,
         initial: { _ in .available(7) },
-        make: { (model: Self) in model.useCase.values() },
+        stream: { (model: Self) in model.useCase.values() },
         refresh: { (model: Self, _: ViewDataReloadReason) in model.useCase.reload() }
     )
     @ObservationIgnored
@@ -308,7 +308,7 @@ private final class SourceModel {
 
     @ViewDataSource(
         id: \.sourceID,
-        make: { (model: Self) in model.useCase.values() },
+        stream: { (model: Self) in model.useCase.values() },
         refresh: { model, _ in model.useCase.reload() }
     )
     @ObservationIgnored
@@ -328,7 +328,7 @@ private final class ConfigurationModel {
     }
 
     @ViewDataSource(
-        make: { (_: Self) in AsyncStream<Result<Int, SourceFailure>> { $0.finish() } },
+        stream: { (_: Self) in AsyncStream<Result<Int, SourceFailure>> { $0.finish() } },
         allowsReload: ConfigurationModel.allowsReload
     )
     var value: ViewData<Int>
@@ -337,7 +337,7 @@ private final class ConfigurationModel {
 private final class ColdSourceModel {
     var requests = 0
 
-    @ViewDataSource(make: { (model: Self) in model.values() })
+    @ViewDataSource(stream: { (model: Self) in model.values() })
     var value: ViewData<Int>
 
     func values() -> AsyncStream<Result<Int, SourceFailure>> {
@@ -371,7 +371,7 @@ private final class SourceUseCase {
 }
 
 private final class GenericSourceModel<Element> {
-    @ViewDataSource(make: { (model: Self) in
+    @ViewDataSource(stream: { (model: Self) in
         // A comment mentioning self and a metatype must not be treated as captures.
         model.values(label: "self", type: Element.self)
     })

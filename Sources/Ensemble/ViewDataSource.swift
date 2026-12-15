@@ -22,200 +22,106 @@
 
 @_exported import Observation
 
-// MARK: - Value streams
-
-/// Declares a model-owned stream of values, Swift results or ``ViewDataChange`` elements.
+/// Declares a stream of values owned by the model.
 ///
 /// ```swift
-/// @ViewDataSource(make: { (model: Self) in model.repository.values() })
+/// @ViewDataSource(stream: { (model: Self) in model.repository.values() })
 /// var entries: ViewData<[Entry]>
 /// ```
 ///
-/// A stream of `[Entry]` supplies successive successes. A stream of `Result<[Entry], Failure>`
-/// can also report recoverable failures. A stream of `ViewDataChange<[Entry]>` can additionally
-/// replace a snapshot or reset the presentation. Supply `receive:` to customize the mapping.
+/// Each value becomes a success. Swift `Result` streams also map automatically.
+/// Supply `receive:` to adapt custom events. Use `producer:` for a ``ViewDataProducer``
+/// that publishes ``ViewDataChange`` or manages its own cache and loading.
 ///
-/// Use an instance `var` on a main-actor class. In an `@Observable` model, put
-/// `@ObservationIgnored` after this macro. The first read creates and seeds a stable,
-/// get-only ``ViewData``. ``AsyncContent`` or ``ViewData/connect()`` starts the subscription
-/// outside rendering. It stays connected until the model is released or the stream ends.
+/// Declare a `var` on a main-actor class. In an `@Observable` model, put `@ObservationIgnored`
+/// after this macro. The first read creates and seeds a stable, get-only ``ViewData``.
+/// ``AsyncContent`` or ``ViewData/connect()`` requests the connection.
 ///
 /// Use inline closures and access the model through the supplied parameter. Annotate one
-/// parameter with `Self` so Swift can infer the others. Ensemble holds the model weakly
-/// between callbacks. Returned streams manage their own captures and cancellation.
+/// parameter with `Self` or use a rooted key path such as `id: \Self.filter` to infer the model.
+/// Ensemble holds the model weakly between callbacks. Returned streams manage their own
+/// captures and cancellation.
 ///
-/// Source construction runs outside observation tracking. Add `id:` to rebind automatically.
-/// Ensemble creates the iterator before calling `refresh`. If observation starts later,
-/// buffer or replay updates so an immediate refresh can publish safely.
+/// Only the identity projection is tracked. Changing it replaces the subscription and
+/// keeps the last success. Call ``ViewData/reset()`` before switching identities if the
+/// previous value should be discarded.
 ///
 /// - Parameters:
-///   - initial: An optional synchronous seed, evaluated once in the first reader's context.
-///   - make: Creates a fresh subscription on connection.
-///   - refresh: Requests a reload from a hot source. Omit it to resubscribe on reload.
+///   - id: A key-path literal to an observable `Equatable` identity. Omit for a fixed source.
+///   - initial: A synchronous seed, evaluated once in the first reader's context.
+///   - stream: Creates a fresh subscription on connection.
+///   - refresh: Requests a refresh of an ongoing stream. Omit to resubscribe on reload.
 ///   - allowsReload: Enables explicit reloads and failure retries. Evaluated on first read.
 @attached(accessor, names: named(get))
 @attached(peer, names: prefixed(_))
 public macro ViewDataSource<Owner: AnyObject, Source: AsyncSequence>(
+    id: PartialKeyPath<Owner>? = nil,
     initial: (@MainActor (Owner) -> ViewDataAvailability<Source.Element>)? = nil,
-    make: @escaping @MainActor (Owner) -> Source,
+    stream: @escaping @MainActor (Owner) -> Source,
     refresh: (@MainActor (Owner, ViewDataReloadReason) async -> Void)? = nil,
     allowsReload: Bool = true
 ) = #externalMacro(module: "EnsembleMacros", type: "ViewDataSourceMacro")
 
-/// Declares a value stream that rebinds when the observable `id` key path changes.
-///
-/// Rebinding preserves the latest value without reevaluating `initial:`.
-/// Use `refresh:` for ongoing streams.
-@attached(accessor, names: named(get))
-@attached(peer, names: prefixed(_))
-public macro ViewDataSource<Owner: AnyObject, ID: Equatable, Source: AsyncSequence>(
-    id: KeyPath<Owner, ID>,
-    initial: (@MainActor (Owner) -> ViewDataAvailability<Source.Element>)? = nil,
-    make: @escaping @MainActor (Owner) -> Source,
-    refresh: (@MainActor (Owner, ViewDataReloadReason) async -> Void)? = nil,
-    allowsReload: Bool = true
-) = #externalMacro(module: "EnsembleMacros", type: "ViewDataSourceMacro")
-
-// MARK: - Result streams
-
-/// Declares a model-owned stream of `Result` values.
-///
-/// A failure retains the last successful value. A later success recovers the same
-/// subscription. Supply `receive:` to override the default mapping for each result.
-@attached(accessor, names: named(get))
-@attached(peer, names: prefixed(_))
-public macro ViewDataSource<Owner: AnyObject, Value, Source: AsyncSequence, SourceError: Error>(
-    initial: (@MainActor (Owner) -> ViewDataAvailability<Value>)? = nil,
-    make: @escaping @MainActor (Owner) -> Source,
-    refresh: (@MainActor (Owner, ViewDataReloadReason) async -> Void)? = nil,
-    allowsReload: Bool = true,
-    receive: (@MainActor (Owner, Source.Element, ViewDataSink<Value>) -> Void)? = nil
-) = #externalMacro(module: "EnsembleMacros", type: "ViewDataSourceMacro")
-where Source.Element == Result<Value, SourceError>
-
-/// Declares a `Result` stream that rebinds when its identity changes.
+/// Declares a stream of Swift `Result` values.
 ///
 /// ```swift
-/// @ViewDataSource(id: \Self.filter, make: { $0.repository.values(for: $0.filter) })
+/// @ViewDataSource(id: \Self.filter, stream: { $0.repository.results(for: $0.filter) })
 /// @ObservationIgnored
 /// var entries: ViewData<[Entry]>
 /// ```
 ///
-/// Only the key path is observed. Include every input that selects the subscription
-/// in its `Equatable` value. Equal identities preserve the connection, sinks, and retry.
-/// A change replaces the subscription and keeps the last success without reapplying
-/// the seed or requesting a refresh. Call ``ViewData/reset()`` before changing identities
-/// if the previous value should be discarded.
-///
-/// - Parameters:
-///   - id: A key-path literal selecting the subscription. Use `\Self` as its root to infer the model.
-///   - initial: An optional synchronous seed, evaluated once on first read.
-///   - make: Creates a fresh subscription for the current identity.
-///   - refresh: Requests a reload from a hot source. Omit it to resubscribe on reload.
-///   - allowsReload: Enables explicit reloads and failure retries.
-///   - receive: Overrides the default handling of each `Result`.
+/// A failure retains the last success. A later success recovers the same subscription.
+/// Supply `receive:` to override the default mapping. An optional `id:` key path to an
+/// `Equatable` value selects the subscription. A change keeps the last success without
+/// reapplying the seed or invoking `refresh:`.
 @attached(accessor, names: named(get))
 @attached(peer, names: prefixed(_))
-public macro ViewDataSource<Owner: AnyObject, ID: Equatable, Value, Source: AsyncSequence, SourceError: Error>(
-    id: KeyPath<Owner, ID>,
+public macro ViewDataSource<Owner: AnyObject, Value, Source: AsyncSequence, SourceError: Error>(
+    id: PartialKeyPath<Owner>? = nil,
     initial: (@MainActor (Owner) -> ViewDataAvailability<Value>)? = nil,
-    make: @escaping @MainActor (Owner) -> Source,
+    stream: @escaping @MainActor (Owner) -> Source,
     refresh: (@MainActor (Owner, ViewDataReloadReason) async -> Void)? = nil,
     allowsReload: Bool = true,
     receive: (@MainActor (Owner, Source.Element, ViewDataSink<Value>) -> Void)? = nil
 ) = #externalMacro(module: "EnsembleMacros", type: "ViewDataSourceMacro")
 where Source.Element == Result<Value, SourceError>
 
-// MARK: - Change streams
-
-/// Declares a stream of ``ViewDataChange`` elements, applied one at a time to the destination.
-///
-/// Use a snapshot to deliver availability and an error in a single presentation update.
-@attached(accessor, names: named(get))
-@attached(peer, names: prefixed(_))
-public macro ViewDataSource<Owner: AnyObject, Value, Source: AsyncSequence>(
-    initial: (@MainActor (Owner) -> ViewDataAvailability<Value>)? = nil,
-    make: @escaping @MainActor (Owner) -> Source,
-    refresh: (@MainActor (Owner, ViewDataReloadReason) async -> Void)? = nil,
-    allowsReload: Bool = true,
-    receive: (@MainActor (Owner, Source.Element, ViewDataSink<Value>) -> Void)? = nil
-) = #externalMacro(module: "EnsembleMacros", type: "ViewDataSourceMacro")
-where Source.Element == ViewDataChange<Value>
-
-/// Declares a ``ViewDataChange`` stream that rebinds when the observable `id` key path changes.
-///
-/// Rebinding preserves the last successful value until the new stream replaces or clears it.
-@attached(accessor, names: named(get))
-@attached(peer, names: prefixed(_))
-public macro ViewDataSource<Owner: AnyObject, ID: Equatable, Value, Source: AsyncSequence>(
-    id: KeyPath<Owner, ID>,
-    initial: (@MainActor (Owner) -> ViewDataAvailability<Value>)? = nil,
-    make: @escaping @MainActor (Owner) -> Source,
-    refresh: (@MainActor (Owner, ViewDataReloadReason) async -> Void)? = nil,
-    allowsReload: Bool = true,
-    receive: (@MainActor (Owner, Source.Element, ViewDataSink<Value>) -> Void)? = nil
-) = #externalMacro(module: "EnsembleMacros", type: "ViewDataSourceMacro")
-where Source.Element == ViewDataChange<Value>
-
-// MARK: - Custom streams
-
-/// Declares a stream of plain values or custom events with an explicit adapter.
+/// Declares a stream with a custom adapter.
 ///
 /// ```swift
 /// @ViewDataSource(
-///     make: { (model: Self) in model.repository.batches() },
+///     stream: { (model: Self) in model.repository.batches() },
 ///     receive: { _, entries, sink in sink.set(entries.count) }
 /// )
 /// var count: ViewData<Int>
 /// ```
 ///
 /// The adapter runs synchronously on the main actor. Its ``ViewDataSink`` accepts
-/// changes only while the subscription is current.
+/// changes only while the subscription is current. If the adapter only fails or resets,
+/// annotate the sink with its destination type.
 ///
 /// - Parameters:
-///   - initial: An optional synchronous seed, evaluated once on first read.
-///   - make: Creates a fresh subscription on connection.
-///   - refresh: Requests a reload from a hot source. Omit it to resubscribe on reload.
+///   - id: A key-path literal to an observable `Equatable` identity. Omit for a fixed source.
+///   - initial: A synchronous seed, evaluated once on first read.
+///   - stream: Creates a fresh subscription for the current identity.
+///   - refresh: Requests a refresh of an ongoing stream. Omit to resubscribe on reload.
 ///   - allowsReload: Enables explicit reloads and failure retries.
 ///   - receive: Applies each element using the model and the current subscription's sink.
 @attached(accessor, names: named(get))
 @attached(peer, names: prefixed(_))
 public macro ViewDataSource<Owner: AnyObject, Value, Source: AsyncSequence>(
+    id: PartialKeyPath<Owner>? = nil,
     initial: (@MainActor (Owner) -> ViewDataAvailability<Value>)? = nil,
-    make: @escaping @MainActor (Owner) -> Source,
+    stream: @escaping @MainActor (Owner) -> Source,
     refresh: (@MainActor (Owner, ViewDataReloadReason) async -> Void)? = nil,
     allowsReload: Bool = true,
     receive: @escaping @MainActor (Owner, Source.Element, ViewDataSink<Value>) -> Void
 ) = #externalMacro(module: "EnsembleMacros", type: "ViewDataSourceMacro")
 
-/// Declares a custom stream that rebinds when its identity changes.
-///
-/// Changing the identity invalidates the old sink and preserves the last success.
-///
-/// - Parameters:
-///   - id: A key-path literal selecting the subscription.
-///   - initial: An optional synchronous seed, evaluated once on first read.
-///   - make: Creates a fresh subscription for the current identity.
-///   - refresh: Requests a reload from a hot source. Omit it to resubscribe on reload.
-///   - allowsReload: Enables explicit reloads and failure retries.
-///   - receive: Applies each element using the model and the current subscription's sink.
-@attached(accessor, names: named(get))
-@attached(peer, names: prefixed(_))
-public macro ViewDataSource<Owner: AnyObject, ID: Equatable, Value, Source: AsyncSequence>(
-    id: KeyPath<Owner, ID>,
-    initial: (@MainActor (Owner) -> ViewDataAvailability<Value>)? = nil,
-    make: @escaping @MainActor (Owner) -> Source,
-    refresh: (@MainActor (Owner, ViewDataReloadReason) async -> Void)? = nil,
-    allowsReload: Bool = true,
-    receive: @escaping @MainActor (Owner, Source.Element, ViewDataSink<Value>) -> Void
-) = #externalMacro(module: "EnsembleMacros", type: "ViewDataSourceMacro")
-
-// MARK: - Producers
-
-/// Declares a ``ViewDataProducer`` that owns its cache, stream, and loading policy.
+/// Declares a ``ViewDataProducer`` that owns its cache, stream and loading policy.
 ///
 /// ```swift
-/// @ViewDataSource(updates: { (model: Self) in model.store })
+/// @ViewDataSource(producer: { (model: Self) in model.store })
 /// var entries: ViewData<[Entry]>
 /// ```
 ///
@@ -224,25 +130,16 @@ public macro ViewDataSource<Owner: AnyObject, ID: Equatable, Value, Source: Asyn
 /// reason requests `reload(reason)` instead. Reload and retry reuse the producer,
 /// resubscribing if its stream has ended.
 ///
-/// - Parameter updates: Returns the producer without starting work.
+/// A change of identity selects a new producer and replaces the previous presentation
+/// with its cached availability, even when unavailable.
+///
+/// - Parameters:
+///   - id: A key-path literal to an observable `Equatable` identity, such as `\Self.accountID`.
+///     Omit for a fixed producer.
+///   - producer: Returns the producer for the current identity without starting work.
 @attached(accessor, names: named(get))
 @attached(peer, names: prefixed(_))
 public macro ViewDataSource<Owner: AnyObject, Source: ViewDataProducer>(
-    updates: @escaping @MainActor (Owner) -> Source
-) = #externalMacro(module: "EnsembleMacros", type: "ViewDataSourceMacro")
-
-/// Selects a ``ViewDataProducer`` by its observable identity.
-///
-/// Each new identity replaces the previous presentation with the selected producer's
-/// cached availability, even when unavailable. A connected source requests an initial load
-/// unless a reload with an explicit reason selected the new identity.
-///
-/// - Parameters:
-///   - id: A key-path literal selecting the producer, such as `\Self.accountID`.
-///   - updates: Returns the producer for the current identity without starting work.
-@attached(accessor, names: named(get))
-@attached(peer, names: prefixed(_))
-public macro ViewDataSource<Owner: AnyObject, ID: Equatable, Source: ViewDataProducer>(
-    id: KeyPath<Owner, ID>,
-    updates: @escaping @MainActor (Owner) -> Source
+    id: PartialKeyPath<Owner>? = nil,
+    producer: @escaping @MainActor (Owner) -> Source
 ) = #externalMacro(module: "EnsembleMacros", type: "ViewDataSourceMacro")

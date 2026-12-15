@@ -173,7 +173,7 @@ private final class HostedModel {
     @ViewDataSource(
         id: \.sourceID,
         initial: { (model: Self) in model.initial },
-        make: { (model: Self) in model.useCase.values() },
+        stream: { (model: Self) in model.useCase.values() },
         refresh: { model, _ in await model.useCase.reload() }
     )
     @ObservationIgnored

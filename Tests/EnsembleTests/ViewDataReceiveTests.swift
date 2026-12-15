@@ -47,8 +47,8 @@ struct ViewDataReceiveTests {
         #expect(await eventually { data.latestValue == .available(42) })
     }
 
-    @Test("A change stream applies a snapshot once, then accepts resets and results")
-    func directChanges() async throws {
+    @Test("An explicit adapter applies a snapshot once, then accepts resets and results")
+    func adaptedChanges() async throws {
         let model = StreamModel()
         defer { withExtendedLifetime(model) {} }
         let data = model.changes
@@ -399,15 +399,18 @@ private final class StreamModel {
     @ViewDataSource(
         id: \Self.selection,
         initial: { _ in .available(7) },
-        make: { model in AsyncStream<Int?> { model.subscriptions.append($0) } }
+        stream: { model in AsyncStream<Int?> { model.subscriptions.append($0) } }
     )
     @ObservationIgnored var selected: ViewData<Int?>
 
-    @ViewDataSource(make: { (model: Self) in AsyncStream<ViewDataChange<Int>> { model.events = $0 } })
+    @ViewDataSource(
+        stream: { (model: Self) in AsyncStream<ViewDataChange<Int>> { model.events = $0 } },
+        receive: { _, change, sink in sink.apply(change) }
+    )
     @ObservationIgnored var changes: ViewData<Int>
 
     @ViewDataSource(
-        make: { (_: Self) in
+        stream: { (_: Self) in
             AsyncStream<[Int]> {
                 $0.yield([1, 2, 3])
                 $0.finish()
@@ -417,7 +420,7 @@ private final class StreamModel {
     )
     @ObservationIgnored var count: ViewData<Int>
 
-    @ViewDataSource(make: { (_: Self) in
+    @ViewDataSource(stream: { (_: Self) in
         AsyncStream<Result<Int, AdaptedFailure>> {
             $0.yield(.failure(.offline))
             $0.finish()
@@ -483,7 +486,7 @@ private final class AdaptedModel {
 
     @ViewDataSource(
         initial: { _ in .available(7) },
-        make: { (model: Self) in model.source.values() },
+        stream: { (model: Self) in model.source.values() },
         refresh: { model, _ in await model.source.reload() },
         receive: { _, update, sink in
             switch update {
