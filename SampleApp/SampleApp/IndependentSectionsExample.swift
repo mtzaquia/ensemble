@@ -114,7 +114,7 @@ struct IndependentSectionsExample: View {
 private final class IndependentSectionsViewModel {
     @ViewDataSource(
         stream: { (model: Self) in model.useCase.activityValues() },
-        refresh: { model, _ in await model.useCase.reloadActivity() }
+        refresh: .perform { model, _ in await model.useCase.reloadActivity() }
     )
     @ObservationIgnored
     var activity: ViewData<[SampleEntry]>
@@ -122,14 +122,14 @@ private final class IndependentSectionsViewModel {
     @ViewDataSource(
         initial: { _ in .available(SampleEntry.cached) },
         stream: { (model: Self) in model.useCase.accountValues() },
-        refresh: { model, _ in await model.useCase.reloadAccount() }
+        refresh: .perform { model, _ in await model.useCase.reloadAccount() }
     )
     @ObservationIgnored
     var account: ViewData<[SampleEntry]>
 
     @ViewDataSource(
         stream: { (model: Self) in model.useCase.tipValues() },
-        refresh: { model, _ in await model.useCase.reloadTip() }
+        refresh: .perform { model, _ in await model.useCase.reloadTip() }
     )
     @ObservationIgnored
     var tip: ViewData<String>

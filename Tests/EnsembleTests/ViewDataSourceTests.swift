@@ -292,7 +292,7 @@ private final class SourceModel {
         id: \Self.sourceID,
         initial: { $0.initial },
         stream: { $0.useCase.values() },
-        refresh: { model, _ in model.useCase.reload() }
+        refresh: .perform { model, _ in model.useCase.reload() }
     )
     @ObservationIgnored
     var value: ViewData<Int>
@@ -301,7 +301,7 @@ private final class SourceModel {
         id: \.sourceID,
         initial: { _ in .available(7) },
         stream: { (model: Self) in model.useCase.values() },
-        refresh: { (model: Self, _: ViewDataReloadReason) in model.useCase.reload() }
+        refresh: .perform { (model: Self, _: ViewDataReloadReason) in model.useCase.reload() }
     )
     @ObservationIgnored
     var seeded: ViewData<Int>
@@ -309,7 +309,7 @@ private final class SourceModel {
     @ViewDataSource(
         id: \.sourceID,
         stream: { (model: Self) in model.useCase.values() },
-        refresh: { model, _ in model.useCase.reload() }
+        refresh: .perform { model, _ in model.useCase.reload() }
     )
     @ObservationIgnored
     var empty: ViewData<Int>
@@ -322,14 +322,14 @@ private final class SourceModel {
 
 private final class ConfigurationModel {
     static var reads = 0
-    static var allowsReload: Bool {
+    static var policy: ViewDataRefresh<ConfigurationModel> {
         reads += 1
-        return true
+        return .resubscribe
     }
 
     @ViewDataSource(
-        stream: { (_: Self) in AsyncStream<Result<Int, SourceFailure>> { $0.finish() } },
-        allowsReload: ConfigurationModel.allowsReload
+        stream: { _ in AsyncStream<Result<Int, SourceFailure>> { $0.finish() } },
+        refresh: ConfigurationModel.policy
     )
     var value: ViewData<Int>
 }
@@ -337,7 +337,7 @@ private final class ConfigurationModel {
 private final class ColdSourceModel {
     var requests = 0
 
-    @ViewDataSource(stream: { (model: Self) in model.values() })
+    @ViewDataSource(stream: { (model: Self) in model.values() }, refresh: .resubscribe)
     var value: ViewData<Int>
 
     func values() -> AsyncStream<Result<Int, SourceFailure>> {
@@ -374,7 +374,7 @@ private final class GenericSourceModel<Element> {
     @ViewDataSource(stream: { (model: Self) in
         // A comment mentioning self and a metatype must not be treated as captures.
         model.values(label: "self", type: Element.self)
-    })
+    }, refresh: .resubscribe)
     var value: ViewData<Int>
 
     func values(label: String, type: Element.Type) -> AsyncStream<Result<Int, SourceFailure>> {

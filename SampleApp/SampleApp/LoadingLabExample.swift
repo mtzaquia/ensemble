@@ -220,7 +220,7 @@ private final class LoadingLabViewModel {
     @ViewDataSource(
         initial: { _ in .available(SampleEntry.cached) },
         stream: { (model: Self) in model.useCase.values() },
-        refresh: { model, _ in await model.useCase.reload() }
+        refresh: .perform { model, _ in await model.useCase.reload() }
     )
     @ObservationIgnored
     var entries: ViewData<[SampleEntry]?>

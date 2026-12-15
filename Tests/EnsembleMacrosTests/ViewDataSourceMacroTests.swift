@@ -33,7 +33,7 @@ struct ViewDataSourceMacroTests {
         assertMacroExpansion(
             """
             class Model {
-                @ViewDataSource(\(keyed ? "id: \\.filterID, " : "")stream: { (model: Self) in model.values() }\(adapter))
+                @ViewDataSource(\(keyed ? "id: \\.filterID, " : "")stream: { (model: Self) in model.values() }, refresh: .resubscribe\(adapter))
                 var value: ViewData<Int>
             }
             """,
@@ -54,8 +54,7 @@ struct ViewDataSourceMacroTests {
                             stream: { (model: Model) in
                                 model.values()
                             },
-                            refresh: nil,
-                            allowsReload: true,
+                            refresh: .resubscribe,
                             receive: { _, element, sink in
                                 sink._receive(element)
                             }
@@ -73,7 +72,7 @@ struct ViewDataSourceMacroTests {
         )
     }
 
-    @Test("Resolves Self in seeds and adapters and forwards refresh and reload policy", arguments: [false, true])
+    @Test("Resolves Self in seeds, refresh actions and adapters", arguments: [false, true])
     func ownerCallbacks(_ keyed: Bool) {
         assertMacroExpansion(
             """
@@ -81,8 +80,7 @@ struct ViewDataSourceMacroTests {
                 @ViewDataSource(
                     \(keyed ? "id: \\.filterID,\n        " : "")initial: { (model: Self) in model.initial() },
                     stream: { model in model.values() },
-                    refresh: { model, _ in await model.reload() },
-                    allowsReload: false,
+                    refresh: .perform { (model: Self, _: ViewDataReloadReason) in try await model.reload() },
                     receive: { (model: Self, result, sink) in model.receive(result, sink: sink) }
                 )
                 var value: ViewData<Int>
@@ -107,10 +105,9 @@ struct ViewDataSourceMacroTests {
                             stream: { model in
                                 model.values()
                             },
-                            refresh: { model, _ in
-                                await model.reload()
+                            refresh: .perform { (model: Model, _: ViewDataReloadReason) in
+                                try await model.reload()
                             },
-                            allowsReload: false,
                             receive: { (model: Model, result, sink) in
                                 model.receive(result, sink: sink)
                             }
@@ -202,8 +199,8 @@ struct ViewDataSourceMacroTests {
         "stream: { [weak self] (model: Model) in model.values() }",
         "stream: { (model: Model) in model.values { self.reload() } }",
         "stream: { (model: Model) in super.values() }",
-        "stream: { (model: Model) in model.values() }, refresh: { model, _ in self.reload() }",
-        "stream: { (model: Model) in model.values() }, receive: { _, value, sink in self.apply(value) }",
+        "stream: { (model: Model) in model.values() }, refresh: .perform { model, _ in self.reload() }",
+        "stream: { (model: Model) in model.values() }, refresh: .disabled, receive: { _, value, sink in self.apply(value) }",
         "initial: { (model: Model) in self.initial() }, stream: { model in model.values() }",
     ])
     func instanceCapture(_ arguments: String) {

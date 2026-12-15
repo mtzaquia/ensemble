@@ -571,7 +571,7 @@ private final class LoadableModel {
 
     @ViewDataSource(
         stream: { (model: Self) in model.hotUpdates.stream },
-        refresh: { model, reason in
+        refresh: .perform { model, reason in
             model.hotReasons.append(reason)
             model.hotEvents.record(.finished(model.hotReasons.count - 1))
         }

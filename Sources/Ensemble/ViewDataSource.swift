@@ -22,10 +22,31 @@
 
 @_exported import Observation
 
+/// How a stream connects and responds to reload and failure retry.
+///
+/// Choose a policy for each `@ViewDataSource(stream:refresh:)` declaration.
+/// All policies subscribe on connection and replace the subscription when its identity changes.
+public nonisolated enum ViewDataRefresh<Owner: AnyObject> {
+    /// Start loading on subscription. Reload subscribes again and awaits sequence completion.
+    ///
+    /// Use this for finite sequences. The first reload can join a pending initial subscription.
+    case resubscribe
+
+    /// Observe without entering loading. Ignore reload requests and offer no retry action.
+    case disabled
+
+    /// Observe passively and run an action on reload or retry.
+    ///
+    /// The stream supplies values and clears errors. Returning without an update or
+    /// cancelling restores the preceding state, including any failure. Throw to report
+    /// a failure while retaining the latest value. Newer updates or requests take precedence.
+    case perform(@MainActor (Owner, ViewDataReloadReason) async throws -> Void)
+}
+
 /// Declares a stream of values owned by the model.
 ///
 /// ```swift
-/// @ViewDataSource(stream: { (model: Self) in model.repository.values() })
+/// @ViewDataSource(stream: { (model: Self) in model.repository.values() }, refresh: .resubscribe)
 /// var entries: ViewData<[Entry]>
 /// ```
 ///
@@ -50,22 +71,20 @@
 ///   - id: A key-path literal to an observable `Equatable` identity. Omit for a fixed source.
 ///   - initial: A synchronous seed, evaluated once in the first reader's context.
 ///   - stream: Creates a fresh subscription on connection.
-///   - refresh: Requests a refresh of an ongoing stream. Omit to resubscribe on reload.
-///   - allowsReload: Enables explicit reloads and failure retries. Evaluated on first read.
+///   - refresh: A ``ViewDataRefresh`` policy for connection, reload and retry.
 @attached(accessor, names: named(get))
 @attached(peer, names: prefixed(_))
 public macro ViewDataSource<Owner: AnyObject, Source: AsyncSequence>(
     id: PartialKeyPath<Owner>? = nil,
     initial: (@MainActor (Owner) -> ViewDataAvailability<Source.Element>)? = nil,
     stream: @escaping @MainActor (Owner) -> Source,
-    refresh: (@MainActor (Owner, ViewDataReloadReason) async -> Void)? = nil,
-    allowsReload: Bool = true
+    refresh: ViewDataRefresh<Owner>
 ) = #externalMacro(module: "EnsembleMacros", type: "ViewDataSourceMacro")
 
 /// Declares a stream of Swift `Result` values.
 ///
 /// ```swift
-/// @ViewDataSource(id: \Self.filter, stream: { $0.repository.results(for: $0.filter) })
+/// @ViewDataSource(id: \Self.filter, stream: { $0.repository.results(for: $0.filter) }, refresh: .resubscribe)
 /// @ObservationIgnored
 /// var entries: ViewData<[Entry]>
 /// ```
@@ -80,8 +99,7 @@ public macro ViewDataSource<Owner: AnyObject, Value, Source: AsyncSequence, Sour
     id: PartialKeyPath<Owner>? = nil,
     initial: (@MainActor (Owner) -> ViewDataAvailability<Value>)? = nil,
     stream: @escaping @MainActor (Owner) -> Source,
-    refresh: (@MainActor (Owner, ViewDataReloadReason) async -> Void)? = nil,
-    allowsReload: Bool = true,
+    refresh: ViewDataRefresh<Owner>,
     receive: (@MainActor (Owner, Source.Element, ViewDataSink<Value>) -> Void)? = nil
 ) = #externalMacro(module: "EnsembleMacros", type: "ViewDataSourceMacro")
 where Source.Element == Result<Value, SourceError>
@@ -91,6 +109,7 @@ where Source.Element == Result<Value, SourceError>
 /// ```swift
 /// @ViewDataSource(
 ///     stream: { (model: Self) in model.repository.batches() },
+///     refresh: .disabled,
 ///     receive: { _, entries, sink in sink.set(entries.count) }
 /// )
 /// var count: ViewData<Int>
@@ -104,8 +123,7 @@ where Source.Element == Result<Value, SourceError>
 ///   - id: A key-path literal to an observable `Equatable` identity. Omit for a fixed source.
 ///   - initial: A synchronous seed, evaluated once on first read.
 ///   - stream: Creates a fresh subscription for the current identity.
-///   - refresh: Requests a refresh of an ongoing stream. Omit to resubscribe on reload.
-///   - allowsReload: Enables explicit reloads and failure retries.
+///   - refresh: A ``ViewDataRefresh`` policy for connection, reload and retry.
 ///   - receive: Applies each element using the model and the current subscription's sink.
 @attached(accessor, names: named(get))
 @attached(peer, names: prefixed(_))
@@ -113,8 +131,7 @@ public macro ViewDataSource<Owner: AnyObject, Value, Source: AsyncSequence>(
     id: PartialKeyPath<Owner>? = nil,
     initial: (@MainActor (Owner) -> ViewDataAvailability<Value>)? = nil,
     stream: @escaping @MainActor (Owner) -> Source,
-    refresh: (@MainActor (Owner, ViewDataReloadReason) async -> Void)? = nil,
-    allowsReload: Bool = true,
+    refresh: ViewDataRefresh<Owner>,
     receive: @escaping @MainActor (Owner, Source.Element, ViewDataSink<Value>) -> Void
 ) = #externalMacro(module: "EnsembleMacros", type: "ViewDataSourceMacro")
 

@@ -246,6 +246,80 @@ struct ViewDataReceiveTests {
         #expect(await eventually { model.data.latestValue == .available(1) })
     }
 
+    @Test("A thrown refresh error keeps the subscription and only a stream update clears it")
+    func refreshFailure() async throws {
+        let (stream, events) = AsyncStream<Result<Int, AdaptedFailure>>.makeStream()
+        var attempts = 0
+        let model = SourceFixture(.available(7), make: { stream }, refresh: {
+            attempts += 1
+            if attempts == 1 { throw AdaptedFailure.offline }
+        })
+        defer { withExtendedLifetime(model) {} }
+        let data = model.data
+        await data.reload()
+        #expect(data.phase.kind == .failure)
+        #expect(data.latestValue == .available(7))
+        let retry = try #require(data.retryAction)
+        retry()
+        try #require(await eventually { attempts == 2 && data.phase.kind == .failure })
+        events.yield(.success(42))
+        #expect(await eventually { data.latestValue == .available(42) })
+        #expect(data.phase.kind == .success)
+    }
+
+    @Test("A refresh can still fail after its subscription ends")
+    func refreshAfterCompletion() async throws {
+        var resume: CheckedContinuation<Void, Never>?
+        let model = SourceFixture(.available(7), make: {
+            AsyncStream<Result<Int, AdaptedFailure>> { $0.finish() }
+        }, refresh: {
+            await withCheckedContinuation { resume = $0 }
+            throw AdaptedFailure.offline
+        })
+        defer { withExtendedLifetime(model) {} }
+        let data = model.data
+        let request = Task { await data.reload() }
+        #expect(await eventually { resume != nil && data.binding?.isRunning == false })
+        #expect(data.phase.kind == .loading)
+        try #require(resume).resume()
+        await request.value
+        #expect(data.phase.kind == .failure)
+        #expect(data.latestValue == .available(7))
+    }
+
+    enum SupersedingEvent: CaseIterable { case value, reset, reload, rebind, cancel }
+
+    @Test("A late refresh error cannot replace newer state or report cancellation",
+          arguments: SupersedingEvent.allCases)
+    func staleRefresh(_ event: SupersedingEvent) async throws {
+        let (stream, events) = AsyncStream<Result<Int, AdaptedFailure>>.makeStream()
+        var resume: CheckedContinuation<Void, Never>?
+        let model = SourceFixture(.available(7), make: { stream }, refresh: {
+            if resume != nil { return }
+            await withCheckedContinuation { resume = $0 }
+            throw AdaptedFailure.offline
+        })
+        defer { withExtendedLifetime(model) {} }
+        let data = model.data
+        let request = Task { await data.reload() }
+        try #require(await eventually { resume != nil })
+        switch event {
+        case .value:
+            events.yield(.success(42))
+            #expect(await eventually { data.latestValue == .available(42) })
+        case .reset: data.reset()
+        case .reload: await data.reload()
+        case .rebind:
+            model.factory = { AsyncStream { _ in } }
+            #expect(await eventually { data.phase.kind == .success })
+        case .cancel: request.cancel()
+        }
+        resume?.resume()
+        await request.value
+        #expect(data.phase.kind == (event == .reset ? .empty : .success))
+        #expect(data.latestValue == (event == .reset ? .unavailable : .available(event == .value ? 42 : 7)))
+    }
+
     @Test("Cancelling an awaited hot reload reaches the producer and settles loading")
     func cancelledHotRefresh() async {
         let source = AdaptedSource()
@@ -399,12 +473,14 @@ private final class StreamModel {
     @ViewDataSource(
         id: \Self.selection,
         initial: { _ in .available(7) },
-        stream: { model in AsyncStream<Int?> { model.subscriptions.append($0) } }
+        stream: { model in AsyncStream<Int?> { model.subscriptions.append($0) } },
+        refresh: .resubscribe
     )
     @ObservationIgnored var selected: ViewData<Int?>
 
     @ViewDataSource(
         stream: { (model: Self) in AsyncStream<ViewDataChange<Int>> { model.events = $0 } },
+        refresh: .resubscribe,
         receive: { _, change, sink in sink.apply(change) }
     )
     @ObservationIgnored var changes: ViewData<Int>
@@ -416,6 +492,7 @@ private final class StreamModel {
                 $0.finish()
             }
         },
+        refresh: .resubscribe,
         receive: { _, values, sink in sink.set(values.count) }
     )
     @ObservationIgnored var count: ViewData<Int>
@@ -425,7 +502,7 @@ private final class StreamModel {
             $0.yield(.failure(.offline))
             $0.finish()
         }
-    })
+    }, refresh: .resubscribe)
     @ObservationIgnored var outcome: ViewData<Result<Int, AdaptedFailure>>
 }
 
@@ -487,7 +564,7 @@ private final class AdaptedModel {
     @ViewDataSource(
         initial: { _ in .available(7) },
         stream: { (model: Self) in model.source.values() },
-        refresh: { model, _ in await model.source.reload() },
+        refresh: .perform { model, _ in await model.source.reload() },
         receive: { _, update, sink in
             switch update {
             case .result(let result): sink.receive(result)

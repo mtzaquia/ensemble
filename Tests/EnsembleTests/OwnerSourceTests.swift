@@ -137,7 +137,7 @@ private final class OwnerSeedModel {
         id: \.sourceID,
         initial: { (model: Self) in model.initial() },
         stream: { model in model.source.values() },
-        refresh: { model, _ in model.source.refresh() }
+        refresh: .perform { model, _ in model.source.refresh() }
     )
     @ObservationIgnored
     var data: ViewData<Int>
@@ -146,7 +146,7 @@ private final class OwnerSeedModel {
         id: \.sourceID,
         initial: { _ in .available(7) },
         stream: { (model: Self) in model.source.values() },
-        refresh: { model, _ in model.source.refresh() },
+        refresh: .perform { model, _ in model.source.refresh() },
         receive: { (model: Self, result, sink) in model.receive(result, sink: sink) }
     )
     @ObservationIgnored
@@ -156,7 +156,7 @@ private final class OwnerSeedModel {
         id: \.sourceID,
         initial: { (model: Self) in model.initial() },
         stream: { model in model.source.values().map(OwnerSeedUpdate.result) },
-        refresh: { model, _ in model.source.refresh() },
+        refresh: .perform { model, _ in model.source.refresh() },
         receive: { model, update, sink in model.receive(update.result, sink: sink) }
     )
     @ObservationIgnored
@@ -184,7 +184,8 @@ private final class AvailabilitySeedModel<Value: Sendable> {
 
     @ViewDataSource(
         initial: { (model: Self) in model.seed },
-        stream: { model in model.values() }
+        stream: { model in model.values() },
+        refresh: .resubscribe
     )
     var data: ViewData<Value>
 

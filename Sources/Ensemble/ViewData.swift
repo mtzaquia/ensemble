@@ -247,9 +247,14 @@ extension ViewData {
         }
     }
 
-    func finishLoading(_ token: UInt) {
+    // Only the request still presenting loading may settle it. A stream update, reset,
+    // or later request has already supplied its own presentation.
+    func finishLoading(_ token: UInt, error: (any Error)? = nil) {
         guard untrackedPresentation.loadingToken == token else { return }
-        updatePresentation { $0.loadingToken = nil }
+        updatePresentation {
+            $0.loadingToken = nil
+            if let error { $0.error = error }
+        }
     }
 
     private func updatePresentation(

@@ -74,6 +74,24 @@ struct SourceTests {
         #expect(data.latestValue == .unavailable)
     }
 
+    @Test("Disabled streams skip batch reload and a throwing refresh retains the cached value")
+    func refreshPolicies() async {
+        let model = Feed()
+        defer { withExtendedLifetime(model) {} }
+        await Ensemble.reload(.userInitiated, model.observed, model.refreshable)
+        #expect(model.subscriptions == 0)
+        #expect(model.observed.phase.kind == .empty)
+        #expect(model.refreshReasons == [.userInitiated])
+        #expect(model.refreshable.latestValue == .available(7))
+        guard case .failure(FetchError.offline) = model.refreshable.phase else {
+            Issue.record("Expected the error thrown by the refresh action")
+            return
+        }
+        await model.refreshable.reload()
+        #expect(model.refreshReasons == [.userInitiated, .automatic])
+        #expect(model.refreshable.phase.kind == .failure)
+    }
+
     @Test("An already cancelled caller skips a one-shot operation")
     func cancelledLoad() async {
         let data = ViewData<Int>(.available(7))
@@ -136,6 +154,20 @@ private final class Feed {
     let resultsStore = ResultStore()
     var selection = 1
     var subscriptions = 0
+    var refreshReasons: [ViewDataReloadReason] = []
+
+    @ViewDataSource(stream: { (model: Self) in model.values() }, refresh: .disabled)
+    @ObservationIgnored var observed: ViewData<[Int]>
+
+    @ViewDataSource(
+        initial: { _ in .available(7) },
+        stream: { (_: Self) in AsyncStream<Int> { _ in } },
+        refresh: .perform { model, reason in
+            model.refreshReasons.append(reason)
+            if reason == .userInitiated { throw FetchError.offline }
+        }
+    )
+    @ObservationIgnored var refreshable: ViewData<Int>
 
     func values() -> AsyncStream<[Int]> {
         subscriptions += 1
@@ -144,18 +176,19 @@ private final class Feed {
 
     func results() -> AsyncStream<Result<Int, FetchError>> { once(.success(42)) }
 
-    @ViewDataSource(initial: { _ in .available([]) }, stream: { (model: Self) in model.values() })
+    @ViewDataSource(initial: { _ in .available([]) }, stream: { (model: Self) in model.values() }, refresh: .resubscribe)
     @ObservationIgnored var scores: ViewData<[Int]>
 
-    @ViewDataSource(id: \Self.selection, stream: { _ in once(Int?.none) })
+    @ViewDataSource(id: \Self.selection, stream: { _ in once(Int?.none) }, refresh: .resubscribe)
     @ObservationIgnored var optional: ViewData<Int?>
 
-    @ViewDataSource(stream: { (model: Self) in model.results() }, receive: nil)
+    @ViewDataSource(stream: { (model: Self) in model.results() }, refresh: .resubscribe, receive: nil)
     @ObservationIgnored var result: ViewData<Int>
 
     @ViewDataSource(
         id: nil,
         stream: { (_: Self) in once(()) },
+        refresh: .resubscribe,
         receive: { (_, _, sink: ViewDataSink<[Int]>) in sink.reset() }
     )
     @ObservationIgnored var invalidated: ViewData<[Int]>
@@ -164,15 +197,17 @@ private final class Feed {
         id: \Self.selection,
         initial: { _ in .available(7) },
         stream: { _ in once((score: 13, error: FetchError.offline)) },
+        refresh: .resubscribe,
         receive: { _, update, sink in sink.replace(value: .available(update.score), error: update.error) }
     )
     @ObservationIgnored var snapshot: ViewData<Int>
 
-    @ViewDataSource(stream: { (_: Self) in once(Result<Int, FetchError>.failure(.offline)) })
+    @ViewDataSource(stream: { (_: Self) in once(Result<Int, FetchError>.failure(.offline)) }, refresh: .resubscribe)
     @ObservationIgnored var payload: ViewData<Result<Int, FetchError>>
 
     @ViewDataSource(
         stream: { (model: Self) in model.results() },
+        refresh: .resubscribe,
         receive: { _, result, sink in
             switch result {
             case .success(let value): sink.set(String(value))
@@ -184,6 +219,7 @@ private final class Feed {
 
     @ViewDataSource(
         id: \Self.selection, stream: { $0.values() },
+        refresh: .resubscribe,
         receive: { _, values, sink in sink.receive(.success(values.count)) }
     )
     @ObservationIgnored var count: ViewData<Int>
@@ -194,7 +230,7 @@ private final class Feed {
     @ViewDataSource(id: \Self.selection, producer: { $0.store })
     @ObservationIgnored var selected: ViewData<Int>
 
-    @ViewDataSource(stream: { (model: Self) in model.resultsStore })
+    @ViewDataSource(stream: { (model: Self) in model.resultsStore }, refresh: .resubscribe)
     @ObservationIgnored var asStream: ViewData<Int>
 
     @ViewDataSource(producer: { (model: Self) in model.resultsStore })

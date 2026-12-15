@@ -66,6 +66,16 @@ private final class OwnerParameterRewriter: SyntaxRewriter {
         super.init(viewMode: .sourceAccurate)
     }
 
+    // A refresh action is nested inside .perform. Rewrite only the callback's
+    // signature, leaving closures inside its body untouched.
+    override func visit(_ node: ClosureExprSyntax) -> ExprSyntax {
+        var closure = node
+        if let signature = node.signature {
+            closure.signature = rewrite(signature).as(ClosureSignatureSyntax.self)
+        }
+        return ExprSyntax(closure)
+    }
+
     override func visit(_ node: ClosureParameterSyntax) -> ClosureParameterSyntax {
         guard node.type?.as(IdentifierTypeSyntax.self)?.name.text == "Self" else { return node }
         var parameter = node
@@ -140,11 +150,8 @@ public struct ViewDataSourceMacro: AccessorMacro, PeerMacro {
         let rewriter = OwnerParameterRewriter(owner: owner)
         return Dictionary(uniqueKeysWithValues: arguments.compactMap { argument in
             argument.label.map { label in
-                if callbackLabels.contains(label.text),
-                   var closure = argument.expression.as(ClosureExprSyntax.self),
-                   let signature = closure.signature {
-                    closure.signature = rewriter.rewrite(signature).as(ClosureSignatureSyntax.self)
-                    return (label.text, closure.trimmedDescription)
+                if callbackLabels.contains(label.text) {
+                    return (label.text, rewriter.rewrite(argument.expression).trimmedDescription)
                 }
                 return (label.text, argument.expression.trimmedDescription)
             }
@@ -191,14 +198,15 @@ public struct ViewDataSourceMacro: AccessorMacro, PeerMacro {
         for argument in arguments where callbackLabels.contains(argument.label?.text ?? "") {
             if argument.label?.text != "stream", argument.label?.text != "producer",
                argument.expression.is(NilLiteralExprSyntax.self) { continue }
-            guard let closure = argument.expression.as(ClosureExprSyntax.self) else {
+            // A refresh policy can be a case, a configured policy, or .perform { ... }.
+            guard argument.label?.text == "refresh" || argument.expression.is(ClosureExprSyntax.self) else {
                 throw DiagnosticsError(diagnostics: [Diagnostic(
                     node: Syntax(argument.expression),
                     message: SourceDiagnostic(message: "@ViewDataSource callbacks must be inline closures so their captures can be checked")
                 )])
             }
             let visitor = InstanceCaptureVisitor(viewMode: .sourceAccurate)
-            visitor.walk(closure)
+            visitor.walk(argument.expression)
             if let reference = visitor.reference {
                 throw DiagnosticsError(diagnostics: [Diagnostic(
                     node: reference,
@@ -244,14 +252,13 @@ public struct ViewDataSourceMacro: AccessorMacro, PeerMacro {
         let sourceArguments: String
         if let producer = args["producer"] {
             sourceArguments = "producer: \(producer)"
-        } else if let stream = args["stream"] {
+        } else if let stream = args["stream"], let refresh = args["refresh"] {
             let receive = args["receive"].flatMap { $0 == "nil" ? nil : $0 }
                 ?? "{ _, element, sink in sink._receive(element) }"
             sourceArguments = """
             initial: \(args["initial"] ?? "nil"),
             stream: \(stream),
-            refresh: \(args["refresh"] ?? "nil"),
-            allowsReload: \(args["allowsReload"] ?? "true"),
+            refresh: \(refresh),
             receive: \(receive)
             """
         } else {

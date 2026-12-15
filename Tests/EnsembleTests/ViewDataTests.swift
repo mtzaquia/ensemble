@@ -724,7 +724,7 @@ struct ViewDataTests {
         #expect(await eventually { data.isFailed })
     }
 
-    @Test("Programmatic reload resubscribes by default")
+    @Test("Resubscribe replaces the subscription on reload")
     func reloadResubscribes() async {
         var continuations: [AsyncStream<Result<Int, TestError>>.Continuation] = []
 
@@ -847,9 +847,9 @@ struct ViewDataTests {
         let dataFixture = SourceFixture<Int, _>(make: {
             sourceCount += 1
             return stream
-        }, allowsReload: false) { _, result, sink in sink.receive(result) }
+        })
         defer { withExtendedLifetime(dataFixture) {} }
-        let data = dataFixture.data
+        let data = dataFixture.passive
         data.connect()
         #expect(await eventually { data.binding?.isConnected == true })
 
@@ -1129,6 +1129,6 @@ private final class CaptureSource {
 
 private final class CaptureOwner {
     let source = CaptureSource()
-    @ViewDataSource(stream: { (model: Self) in model.source.values() })
+    @ViewDataSource(stream: { (model: Self) in model.source.values() }, refresh: .resubscribe)
     var entries: ViewData<Int>
 }

@@ -47,13 +47,15 @@ final class ViewDataBinding<Value> {
     // Resolve weak owners before entering loading, then retain them only for the request.
     private enum ReloadBehavior {
         case resubscribe
-        case refresh(@MainActor (ViewDataReloadReason) -> (@MainActor () async -> Void)?)
+        case disabled
+        case perform(@MainActor (ViewDataReloadReason) -> (@MainActor () async throws -> Void)?)
         case loadable
 
         var logMode: EnsembleReloadMode {
             switch self {
             case .resubscribe: .resubscribe
-            case .refresh: .refresh
+            case .disabled: .disabled
+            case .perform: .refresh
             case .loadable: .loadable
             }
         }
@@ -68,7 +70,6 @@ final class ViewDataBinding<Value> {
     private let makeConnection: Connect
     private let observeIdentity: @MainActor (@escaping @Sendable () -> Void) -> Bool?
     private let reloadBehavior: ReloadBehavior
-    private let allowsReload: Bool
     private let logSource: EnsembleLogSource
     private weak var destination: ViewData<Value>?
     private var activationTask: Task<Void, Never>?
@@ -82,7 +83,10 @@ final class ViewDataBinding<Value> {
 
     var isConnected: Bool { connection != nil }
     var isRunning: Bool { connection?.subscription != nil }
-    var canReload: Bool { isActive && allowsReload }
+    var canReload: Bool {
+        if case .disabled = reloadBehavior { return false }
+        return isActive
+    }
 
     convenience init<Owner: AnyObject, ID: Equatable, Source: AsyncSequence>(
         destination: ViewData<Value>,
@@ -90,25 +94,25 @@ final class ViewDataBinding<Value> {
         declaration: String,
         id: @escaping @MainActor (Owner) -> ID,
         stream: @escaping @MainActor (Owner) -> Source,
-        refresh: (@MainActor (Owner, ViewDataReloadReason) async -> Void)?,
-        allowsReload: Bool,
+        refresh: ViewDataRefresh<Owner>,
         receive: @escaping @MainActor (Owner, Source.Element, ViewDataSink<Value>) -> Void
     ) {
         let reloadBehavior: ReloadBehavior
-        if let refresh {
-            reloadBehavior = .refresh { [weak owner] reason in
+        switch refresh {
+        case .resubscribe: reloadBehavior = .resubscribe
+        case .disabled: reloadBehavior = .disabled
+        case .perform(let action):
+            reloadBehavior = .perform { [weak owner] reason in
                 guard let owner else { return nil }
-                return { await refresh(owner, reason) }
+                return { try await action(owner, reason) }
             }
-        } else {
-            reloadBehavior = .resubscribe
         }
         let connect = Self.subscription(make: { [weak owner] in owner.map(stream) }) { [weak owner] element, sink in
             guard let owner else { return }
             receive(owner, element, sink)
         }
         self.init(destination: destination, owner: owner, declaration: declaration, id: id,
-                  reloadBehavior: reloadBehavior, allowsReload: allowsReload, makeConnection: connect)
+                  reloadBehavior: reloadBehavior, makeConnection: connect)
     }
 
     convenience init<Owner: AnyObject, ID: Equatable, Source: ViewDataProducer<Value>>(
@@ -136,7 +140,7 @@ final class ViewDataBinding<Value> {
         }
         self.init(
             destination: destination, owner: owner, declaration: declaration, id: id,
-            initialID: .some(initialID), reloadBehavior: .loadable, allowsReload: true
+            initialID: .some(initialID), reloadBehavior: .loadable
         ) { [weak owner] binding, connection in
             if binding.loadableSource == nil {
                 guard let owner else { return false }
@@ -162,7 +166,6 @@ final class ViewDataBinding<Value> {
         id: @escaping @MainActor (Owner) -> ID,
         initialID: ID? = nil,
         reloadBehavior: ReloadBehavior,
-        allowsReload: Bool,
         makeConnection: @escaping Connect
     ) {
         var previousIdentity = initialID
@@ -175,7 +178,6 @@ final class ViewDataBinding<Value> {
             return changed
         }
         self.reloadBehavior = reloadBehavior
-        self.allowsReload = allowsReload
         self.makeConnection = makeConnection
         self.destination = destination
         self.logSource = EnsembleLogSource(declaration: declaration, destination: ObjectIdentifier(destination))
@@ -204,7 +206,7 @@ final class ViewDataBinding<Value> {
         case .resubscribe:
             reconnect(startsLoading: true, reason: reason)
             connection?.canJoinInitialLoad = isRunning
-        case .refresh:
+        case .perform, .disabled:
             reconnect(startsLoading: false, reason: reason)
         case .loadable:
             reconnect(startsLoading: false, reason: reason)
@@ -222,7 +224,8 @@ final class ViewDataBinding<Value> {
         switch reloadBehavior {
         case .resubscribe:
             await reloadCold(connection)
-        case .refresh(let prepare):
+        case .disabled: return
+        case .perform(let prepare):
             guard let refresh = prepare(trigger.reason) else { return }
             await reloadHot(connection, refresh: refresh)
         case .loadable:
@@ -245,15 +248,24 @@ final class ViewDataBinding<Value> {
         }
     }
 
-    private func reloadHot(_ current: Connection, refresh: @MainActor () async -> Void) async {
+    private func reloadHot(_ current: Connection, refresh: @MainActor () async throws -> Void) async {
         if current.needsSubscription {
             reconnect(startsLoading: true, reason: .completedSource)
         } else {
             current.beginLoading()
         }
         guard let connection, accepts(connection), let token = connection.loadingToken else { return }
-        await refresh()
-        if accepts(connection) { connection.finishLoading(token) }
+        let failure: (any Error)?
+        do {
+            try Task.checkCancellation()
+            try await refresh()
+            failure = nil
+        } catch where error is CancellationError || Task.isCancelled {
+            failure = nil
+        } catch {
+            failure = error
+        }
+        if accepts(connection) { connection.finishLoading(token, error: failure) }
     }
 
     private func reloadLoadable(_ connection: Connection, trigger: EnsembleReloadTrigger) async {
@@ -316,9 +328,9 @@ final class ViewDataBinding<Value> {
         self.connection = connection
         ensembleLog.ensembleDebug(.bindingStarted(
             source: logSource, generation: generation, reason: reason,
-            reload: allowsReload ? reloadBehavior.logMode : .disabled
+            reload: reloadBehavior.logMode
         ))
-        if allowsReload {
+        if canReload {
             destination.installRetryAction(ViewDataRetryAction { [weak self] in
                 self?.retry(connection)
             })
@@ -417,7 +429,12 @@ final class ViewDataBinding<Value> {
         connection.subscription = Task { [weak self] in
             defer {
                 if let self, self.accepts(connection) {
-                    connection.finishSubscription()
+                    // A passive subscription can end while its refresh action is still running.
+                    if case .perform = self.reloadBehavior {
+                        connection.finishSubscription(settleLoading: false)
+                    } else {
+                        connection.finishSubscription(settleLoading: true)
+                    }
                     ensembleLog.ensembleDebug(.bindingCompleted(source: self.logSource, generation: connection.generation))
                 }
             }

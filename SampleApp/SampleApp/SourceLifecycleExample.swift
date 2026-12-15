@@ -116,7 +116,7 @@ private final class SourceLifecycleModel {
         id: \Self.isSecond,
         initial: { _ in .available(SampleEntry.cached) },
         stream: { $0.currentSource.values() },
-        refresh: { model, _ in await model.currentSource.reload() }
+        refresh: .perform { model, _ in await model.currentSource.reload() }
     )
     @ObservationIgnored
     var entries: ViewData<[SampleEntry]>
@@ -164,7 +164,7 @@ private final class MacroSourceModel {
 
     @ViewDataSource(
         stream: { (model: Self) in model.useCase.values() },
-        refresh: { model, _ in await model.useCase.reload() }
+        refresh: .perform { model, _ in await model.useCase.reload() }
     )
     var entries: ViewData<[SampleEntry]>
 }

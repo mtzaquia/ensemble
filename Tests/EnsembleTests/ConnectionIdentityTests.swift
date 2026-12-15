@@ -242,11 +242,11 @@ private final class ProducerIdentityModel {
     @ViewDataSource(stream: { (model: Self) in
         _ = model.selection
         return model.producer.values()
-    })
+    }, refresh: .resubscribe)
     @ObservationIgnored
     var fixed: ViewData<Int>
 
-    @ViewDataSource(id: \.selection, stream: { (model: Self) in model.producer.values() })
+    @ViewDataSource(id: \.selection, stream: { (model: Self) in model.producer.values() }, refresh: .resubscribe)
     @ObservationIgnored
     var keyed: ViewData<Int>
 }
@@ -279,6 +279,7 @@ private final class PresentationIdentityModel {
     @ViewDataSource(
         id: \.walletID,
         stream: { (model: Self) in model.source.values(for: model.walletID) },
+        refresh: .resubscribe,
         receive: { model, result, sink in
             model.lastSink = sink
             sink.receive(result)
@@ -293,7 +294,7 @@ private final class PresentationIdentityModel {
     @ViewDataSource(
         id: \.walletID,
         stream: { (model: Self) in model.source.values(for: model.walletID) },
-        refresh: { model, _ in model.source.refresh() },
+        refresh: .perform { model, _ in model.source.refresh() },
         receive: { model, result, sink in
             model.lastSink = sink
             sink.receive(result)

@@ -323,9 +323,9 @@ struct EnsembleReloadTests {
         let fixture = SourceFixture<Int, _>(make: {
             connections += 1
             return AsyncStream<Result<Int, BatchFailure>> { _ in }
-        }, allowsReload: false, receive: { _, result, sink in sink.receive(result) })
+        })
         defer { withExtendedLifetime(fixture) {} }
-        let data = fixture.data
+        let data = fixture.passive
         data.connect()
         let passive = ViewData(.available(7))
         #expect(await eventually { connections == 1 })
@@ -352,9 +352,9 @@ struct EnsembleReloadTests {
         let disabledFixture = SourceFixture<Int, _>(make: {
             disabledConnections += 1
             return AsyncStream<Result<Int, BatchFailure>> { _ in }
-        }, allowsReload: false, receive: { _, result, sink in sink.receive(result) })
+        })
         defer { withExtendedLifetime(disabledFixture) {} }
-        let disabled = disabledFixture.data
+        let disabled = disabledFixture.passive
         disabled.connect()
         await Ensemble.reload(data, passive, data, disabled)
         #expect(refreshes == 1 && connections == 1)

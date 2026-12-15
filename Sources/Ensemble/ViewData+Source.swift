@@ -45,8 +45,7 @@ extension ViewData {
     ///   - id: The macro's identity projection, or a constant for a fixed source.
     ///   - initial: The successful availability to expose on first access; nil starts unavailable.
     ///   - stream: A prompt, untracked factory that builds the selected source.
-    ///   - refresh: The hot producer's refresh action, which receives the owner and reload reason.
-    ///   - allowsReload: Whether programmatic reload and failure retry are enabled.
+    ///   - refresh: The stream's policy for connection, reload and retry.
     ///   - receive: Translates an element using the owner and a connection-scoped sink.
     public static func _source<Owner: AnyObject, ID: Equatable, Source: AsyncSequence>(
         owner: Owner,
@@ -54,14 +53,13 @@ extension ViewData {
         id: @escaping @MainActor (Owner) -> ID,
         initial: (@MainActor (Owner) -> ViewDataAvailability<Value>)?,
         stream: @escaping @MainActor (Owner) -> Source,
-        refresh: (@MainActor (Owner, ViewDataReloadReason) async -> Void)?,
-        allowsReload: Bool,
+        refresh: ViewDataRefresh<Owner>,
         receive: @escaping @MainActor (Owner, Source.Element, ViewDataSink<Value>) -> Void
     ) -> _Source {
         let data = ViewData(initial?(owner) ?? .unavailable)
         data.binding = ViewDataBinding(
-            destination: data, owner: owner, declaration: declaration, id: id, stream: stream, refresh: refresh,
-            allowsReload: allowsReload, receive: receive
+            destination: data, owner: owner, declaration: declaration, id: id, stream: stream,
+            refresh: refresh, receive: receive
         )
         return _Source(data)
     }
@@ -89,9 +87,9 @@ extension ViewData {
     ///
     /// Startup is scheduled outside the current call stack. Repeated calls share one connection,
     /// including after a sequence completes; use ``reload()`` to request another result.
-    /// Cold and loadable sources start initial work on connection. Hot sources only subscribe.
-    /// Returning does not imply
-    /// initial data has arrived or that an arbitrary upstream producer is ready.
+    /// Producers and `.resubscribe` streams start loading on connection. Streams with
+    /// `.perform` or `.disabled` only subscribe. Returning does not imply that initial
+    /// data has arrived or that an upstream producer is ready.
     ///
     /// `AsyncContent` requests connection automatically when rendered, including when its initial
     /// presentation is hidden. Other consumers can call this from their model's startup action.
@@ -105,14 +103,15 @@ extension ViewData {
     ///
     /// This connects the source if needed. The declaration determines what the call awaits.
     ///
-    /// - `stream:` waits for the sequence to finish. The first reload for an identity can
+    /// - `.resubscribe` waits for the sequence to finish. The first reload for an identity can
     ///   join its pending sequence before it delivers an update. Later reloads resubscribe.
-    /// - `stream:refresh:` awaits the refresh action with `.automatic`.
+    /// - `.perform` awaits the refresh action with `.automatic`.
+    /// - `.disabled` does nothing, even before connection.
     /// - `producer:` starts or joins the producer's `.initial` request. After startup it
     ///   awaits `.reload(.automatic)` on the same producer.
     ///
     /// Streamed updates can arrive after a refresh or producer action returns. Cancellation
-    /// propagates to the request. A cancelled cold request stops its sequence.
+    /// propagates to the request. Cancelling a `.resubscribe` request stops its sequence.
     /// Unmanaged data, released owners, disabled reloads, and already-cancelled calls do nothing.
     ///
     /// Use ``reload(_:)`` to send a specific reason or ``Ensemble/reload(_:)`` for a batch.
@@ -123,8 +122,8 @@ extension ViewData {
     /// Reloads the current source with an explicit reason.
     ///
     /// A producer receives `.reload(reason)` even on first connection or during an initial load.
-    /// Use ``reload()`` to share that work. A `refresh:` action receives the reason directly.
-    /// Cold sequences take no reason and follow the same rules as ``reload()``.
+    /// Use ``reload()`` to share that work. A `.perform` action receives the reason directly.
+    /// Streams with `.resubscribe` take no reason and follow the same rules as ``reload()``.
     ///
     /// - Parameter reason: Use `.userInitiated` for a gesture or `.automatic` for an app request.
     public func reload(_ reason: ViewDataReloadReason) async {

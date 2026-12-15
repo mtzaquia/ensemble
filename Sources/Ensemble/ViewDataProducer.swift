@@ -62,7 +62,7 @@ extension ViewDataChange: Sendable where Value: Sendable {}
 /// of `Value`, `Result<Value, Failure>`, or ``ViewDataChange``. Implement ``viewDataReceive(_:into:)``
 /// to adapt custom elements, filter updates, or publish several changes.
 ///
-/// For a sequence of values or Swift results alone, use `@ViewDataSource(stream:)`.
+/// For a sequence of values or Swift results alone, use `@ViewDataSource(stream:refresh:)`.
 /// A producer that also conforms to `AsyncSequence` can use itself as its update sequence.
 public nonisolated protocol ViewDataProducer<Value> {
     /// The successful value presented by the destination's ``ViewData``.

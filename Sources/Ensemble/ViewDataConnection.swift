@@ -56,10 +56,10 @@ final class ViewDataConnection<Value> {
         return loadingToken
     }
 
-    func finishLoading(_ token: UInt) {
+    func finishLoading(_ token: UInt, error: (any Error)? = nil) {
         guard loadingToken == token else { return }
         loadingToken = nil
-        destination?.finishLoading(token)
+        destination?.finishLoading(token, error: error)
     }
 
     func track(_ load: Task<Void, Never>, token: UInt, request: ViewDataLoadRequest) {
@@ -73,10 +73,10 @@ final class ViewDataConnection<Value> {
         finishLoading(token)
     }
 
-    func finishSubscription() {
+    func finishSubscription(settleLoading: Bool) {
         subscription = nil
         canJoinInitialLoad = false
-        if let loadingToken { finishLoading(loadingToken) }
+        if settleLoading, let loadingToken { finishLoading(loadingToken) }
     }
 
     func waitForColdRequest() async {
@@ -101,7 +101,7 @@ final class ViewDataConnection<Value> {
         loads.removeAll()
         initialLoad = nil
         destination?.removeRetryAction()
-        finishSubscription()
+        finishSubscription(settleLoading: true)
     }
 }
 
