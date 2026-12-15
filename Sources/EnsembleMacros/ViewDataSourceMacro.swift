@@ -126,19 +126,10 @@ public struct ViewDataSourceMacro: AccessorMacro, PeerMacro {
         return (variable, name, type.trimmedDescription)
     }
 
-    private static func effectiveArguments(_ node: AttributeSyntax) -> [LabeledExprSyntax] {
-        guard case .argumentList(let arguments) = node.arguments else { return [] }
-        if arguments.contains(where: { $0.label?.text == "updates" }) {
-            return arguments.filter { $0.label?.text != "receive" }
-        }
-        return Array(arguments)
-    }
-
-    private static func arguments(
-        _ node: AttributeSyntax,
+    private static func rewrittenArguments(
+        _ arguments: [LabeledExprSyntax],
         context: some MacroExpansionContext
     ) -> [String: String] {
-        let arguments = effectiveArguments(node)
         let model = context.lexicalContext.first!.cast(ClassDeclSyntax.self)
         let generics = model.genericParameterClause.map { clause in
             "<" + clause.parameters.map {
@@ -160,14 +151,18 @@ public struct ViewDataSourceMacro: AccessorMacro, PeerMacro {
         })
     }
 
-    private static func validateCallbacks(_ node: AttributeSyntax) throws {
-        let arguments = effectiveArguments(node)
-        if arguments.contains(where: { $0.label?.text == "updates" }),
-           let initial = arguments.first(where: { $0.label?.text == "initial" }) {
-            throw DiagnosticsError(diagnostics: [Diagnostic(
-                node: Syntax(initial),
-                message: SourceDiagnostic(message: "@ViewDataSource(updates:) seeds from the producer's availability")
-            )])
+    private static func validatedArguments(_ node: AttributeSyntax) throws -> [LabeledExprSyntax] {
+        guard case .argumentList(let list) = node.arguments else { return [] }
+        var arguments = Array(list)
+        if arguments.contains(where: { $0.label?.text == "updates" }) {
+            if let initial = arguments.first(where: { $0.label?.text == "initial" }) {
+                throw DiagnosticsError(diagnostics: [Diagnostic(
+                    node: Syntax(initial),
+                    message: SourceDiagnostic(message: "@ViewDataSource(updates:) seeds from the producer's availability")
+                )])
+            }
+            // The 3.x producer adapter is ignored, including its captures.
+            arguments.removeAll { $0.label?.text == "receive" }
         }
         if let identity = arguments.first(where: { $0.label?.text == "id" }) {
             guard identity.expression.is(KeyPathExprSyntax.self) else {
@@ -203,6 +198,7 @@ public struct ViewDataSourceMacro: AccessorMacro, PeerMacro {
                 )])
             }
         }
+        return arguments
     }
 
     private static func isObservable(_ context: some MacroExpansionContext) -> Bool {
@@ -218,7 +214,7 @@ public struct ViewDataSourceMacro: AccessorMacro, PeerMacro {
     ) throws -> [AccessorDeclSyntax] {
         // The peer role diagnoses invalid declarations once; do not duplicate that diagnostic.
         guard let (variable, name, type) = try? property(declaration, attribute: node, context: context) else { return [] }
-        guard (try? validateCallbacks(node)) != nil else { return [] }
+        guard let arguments = try? validatedArguments(node) else { return [] }
         if isObservable(context), !variable.attributes.contains(where: {
             $0.as(AttributeSyntax.self)?.attributeName.trimmedDescription.split(separator: ".").last == "ObservationIgnored"
         }) {
@@ -227,7 +223,7 @@ public struct ViewDataSourceMacro: AccessorMacro, PeerMacro {
                 message: SourceDiagnostic(message: "Add @ObservationIgnored to @ViewDataSource properties in an @Observable class")
             )])
         }
-        let args = arguments(node, context: context)
+        let args = rewrittenArguments(arguments, context: context)
         let data = context.makeUniqueName("data")
         let owner = context.lexicalContext.first!.cast(ClassDeclSyntax.self).name.text
         let declaration = StringLiteralExprSyntax(content: "\(owner).\(name)")
@@ -256,8 +252,11 @@ public struct ViewDataSourceMacro: AccessorMacro, PeerMacro {
         return [
             """
             get {
+                if let _\(raw: name) {
+                    return _\(raw: name).data
+                }
                 let \(data) = \(raw: type)._source(
-                    _\(raw: name),
+                    nil,
                     owner: self,
                     declaration: \(declaration),
                     id: \(raw: identity),
@@ -276,7 +275,7 @@ public struct ViewDataSourceMacro: AccessorMacro, PeerMacro {
         in context: some MacroExpansionContext
     ) throws -> [DeclSyntax] {
         let (_, name, type) = try property(declaration, attribute: node, context: context)
-        try validateCallbacks(node)
+        _ = try validatedArguments(node)
         return ["@ObservationIgnored private var _\(raw: name): \(raw: type)._Source?"]
     }
 }

@@ -41,8 +41,11 @@ struct ViewDataSourceMacroTests {
             class Model {
                 var value: ViewData<Int> {
                     get {
+                        if let _value {
+                            return _value.data
+                        }
                         let __macro_local_4datafMu_ = ViewData<Int>._source(
-                            _value,
+                            nil,
                             owner: self,
                             declaration: "Model.value",
                             id: {\(keyed ? "" : " _ in")
@@ -90,8 +93,11 @@ struct ViewDataSourceMacroTests {
             class Model {
                 var value: ViewData<Int> {
                     get {
+                        if let _value {
+                            return _value.data
+                        }
                         let __macro_local_4datafMu_ = ViewData<Int>._source(
-                            _value,
+                            nil,
                             owner: self,
                             declaration: "Model.value",
                             id: {\(keyed ? "" : " _ in")
@@ -124,8 +130,10 @@ struct ViewDataSourceMacroTests {
         )
     }
 
-    @Test("Loadable sources forward only the producer",
-          arguments: ["", ", receive: nil", ", receive: { _, _, sink in sink.reset() }"], [false, true])
+    @Test("Loadable sources forward only the producer", arguments: [
+        "", ", receive: nil", ", receive: { _, _, sink in sink.reset() }",
+        ", receive: { _, _, _ in self.ignored() }",
+    ], [false, true])
     func loadableExpansion(_ adapter: String, _ keyed: Bool) {
         assertMacroExpansion(
             """
@@ -138,8 +146,11 @@ struct ViewDataSourceMacroTests {
             class Model {
                 var value: ViewData<Int> {
                     get {
+                        if let _value {
+                            return _value.data
+                        }
                         let __macro_local_4datafMu_ = ViewData<Int>._source(
-                            _value,
+                            nil,
                             owner: self,
                             declaration: "Model.value",
                             id: {\(keyed ? "" : " _ in")

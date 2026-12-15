@@ -113,9 +113,9 @@ struct SourceLifecycleExample: View {
 @Observable
 private final class SourceLifecycleModel {
     @ViewDataSource(
-        id: \.isSecond,
+        id: \Self.isSecond,
         initial: { _ in .available(SampleEntry.cached) },
-        make: { (model: Self) in model.currentSource.values() },
+        make: { $0.currentSource.values() },
         refresh: { model, _ in await model.currentSource.reload() }
     )
     @ObservationIgnored

@@ -50,6 +50,16 @@ struct ViewDataSourceTests {
         #expect(data.phase.kind == .success)
     }
 
+    @Test("Reading an installed source skips its configuration arguments")
+    func configurationRunsOnce() {
+        let before = ConfigurationModel.reads
+        let model = ConfigurationModel()
+        let first = model.value
+        #expect(model.value === first)
+        #expect(model.value === first)
+        #expect(ConfigurationModel.reads == before + 1)
+    }
+
     @Test("Repeated connection requests share the model's source")
     func sharedConnection() async {
         let useCase = SourceUseCase()
@@ -279,9 +289,9 @@ private final class SourceModel {
     let initial: ViewDataAvailability<Int>
 
     @ViewDataSource(
-        id: \.sourceID,
-        initial: { (model: Self) in model.initial },
-        make: { (model: Self) in model.useCase.values() },
+        id: \Self.sourceID,
+        initial: { $0.initial },
+        make: { $0.useCase.values() },
         refresh: { model, _ in model.useCase.reload() }
     )
     @ObservationIgnored
@@ -308,6 +318,20 @@ private final class SourceModel {
         self.useCase = useCase
         self.initial = initial
     }
+}
+
+private final class ConfigurationModel {
+    static var reads = 0
+    static var allowsReload: Bool {
+        reads += 1
+        return true
+    }
+
+    @ViewDataSource(
+        make: { (_: Self) in AsyncStream<Result<Int, SourceFailure>> { $0.finish() } },
+        allowsReload: ConfigurationModel.allowsReload
+    )
+    var value: ViewData<Int>
 }
 
 private final class ColdSourceModel {
