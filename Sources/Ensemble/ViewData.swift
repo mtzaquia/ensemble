@@ -33,20 +33,11 @@ import Observation
 /// value. Optional values distinguish unavailable state from an available `nil`. Values from
 /// separate `ViewData` instances always compare unequal.
 ///
-/// The value describes domain equality, not collection identity. Use a stable-ID projection when
-/// animation should respond only to insertion, removal, or reordering.
+/// Use `asyncContentAnimations(phase:content:)` on the container for visible content changes.
+@available(*, deprecated, message: "Use asyncContentAnimations(phase:content:) for presentation updates or compare domain values directly.")
 public struct ViewDataLatestValueRevision: Equatable, Sendable {
     fileprivate let sourceID: UUID
     fileprivate let revision: UInt
-
-    fileprivate init(sourceID: UUID = UUID(), revision: UInt = 0) {
-        self.sourceID = sourceID
-        self.revision = revision
-    }
-
-    fileprivate func advanced() -> Self {
-        Self(sourceID: sourceID, revision: revision &+ 1)
-    }
 }
 
 // Identifies every accepted presentation or builder-input change for one ViewData instance.
@@ -58,7 +49,7 @@ struct ViewDataPresentationRevision: Equatable, Sendable {
 // Views can forward an accepted update through their own transaction without changing the
 // transaction used by other observers of the same presentation state.
 protocol ViewDataPresentationObserver: AnyObject {
-    func viewDataDidUpdate(phaseChanged: Bool)
+    func viewDataDidUpdate(phaseChanged: Bool, valueWritten: Bool)
 }
 
 protocol ViewDataPresentationSource: AnyObject {
@@ -148,7 +139,8 @@ public final class ViewData<Value> {
         var error: (any Error)?
         var loadingToken: UInt?
         var retryAction: ViewDataRetryAction?
-        var latestValueRevision = ViewDataLatestValueRevision()
+        let sourceID = UUID()
+        var latestValueRevision: UInt = 0
         var presentationRevision: UInt = 0
 
         // Starting a load leaves the last outcome intact. A silent completion reveals it again.
@@ -163,7 +155,7 @@ public final class ViewData<Value> {
 
         var revision: ViewDataPresentationRevision {
             ViewDataPresentationRevision(
-                sourceID: latestValueRevision.sourceID,
+                sourceID: sourceID,
                 revision: presentationRevision
             )
         }
@@ -197,9 +189,11 @@ public final class ViewData<Value> {
     /// The current ``ViewDataLatestValueRevision`` for this instance.
     ///
     /// The first read establishes the baseline. Only subsequent replacements need equality checks.
+    @available(*, deprecated, message: "Apply asyncContentAnimations(phase:content:) to the container instead of animating latestValueRevision.")
     public var latestValueRevision: ViewDataLatestValueRevision {
         tracksLatestValueRevision = true
-        return presentation.latestValueRevision
+        let snapshot = presentation
+        return ViewDataLatestValueRevision(sourceID: snapshot.sourceID, revision: snapshot.latestValueRevision)
     }
 
     var presentationRevision: ViewDataPresentationRevision { presentation.revision }
@@ -310,7 +304,7 @@ extension ViewData {
                case .available(let previous) = next.latestValue,
                case .available(let replacement) = value,
                !valuesAreEqual(previous, replacement) {
-                next.latestValueRevision = next.latestValueRevision.advanced()
+                next.latestValueRevision &+= 1
             }
             next.latestValue = value
         }
@@ -327,14 +321,14 @@ extension ViewData {
 
         guard !presentationObservers.isEmpty else { return }
         if presentationObservers.count == 1, let observer = presentationObservers[0].value {
-            observer.viewDataDidUpdate(phaseChanged: phaseChanged)
+            observer.viewDataDidUpdate(phaseChanged: phaseChanged, valueWritten: value != nil)
             return
         }
         presentationObservers.removeAll { $0.value == nil }
         // Snapshot live observers before delivery; a callback may reconfigure its registration.
         let observers = presentationObservers.compactMap(\.value)
         for observer in observers {
-            observer.viewDataDidUpdate(phaseChanged: phaseChanged)
+            observer.viewDataDidUpdate(phaseChanged: phaseChanged, valueWritten: value != nil)
         }
     }
 }

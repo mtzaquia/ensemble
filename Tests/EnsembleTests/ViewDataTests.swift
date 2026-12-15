@@ -327,7 +327,7 @@ struct ViewDataTests {
 
             init(_ data: ViewData<Int>) { self.data = data }
 
-            func viewDataDidUpdate(phaseChanged: Bool) {
+            func viewDataDidUpdate(phaseChanged: Bool, valueWritten: Bool) {
                 if phaseChanged, data.isLoading { nested = data.beginLoading() }
             }
         }
@@ -581,7 +581,7 @@ struct ViewDataTests {
         final class Observer: ViewDataPresentationObserver {
             var task: Task<Void, Never>?
 
-            func viewDataDidUpdate(phaseChanged: Bool) {
+            func viewDataDidUpdate(phaseChanged: Bool, valueWritten: Bool) {
                 task?.cancel()
                 task = nil
             }

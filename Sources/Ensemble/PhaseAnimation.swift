@@ -22,11 +22,55 @@
 
 import SwiftUI
 
+struct AsyncContentAnimations: Equatable {
+    let phase: Animation?
+    let content: Animation?
+}
+
 extension EnvironmentValues {
+    @Entry var ensembleAnimations: AsyncContentAnimations? = nil
     @Entry var ensemblePhaseAnimation: Animation? = nil
 }
 
+// Carry the choice made by each observer to the enclosing layout transaction. Setting
+// transaction.animation directly at the write would bypass a caller's disabled transaction.
+private enum AsyncContentAnimationKey: TransactionKey {
+    static let defaultValue: Animation? = nil
+}
+
+extension Transaction {
+    var asyncContentAnimation: Animation? {
+        get { self[AsyncContentAnimationKey.self] }
+        set { self[AsyncContentAnimationKey.self] = newValue }
+    }
+}
+
 extension View {
+    /// Configures separate animations for changes of presentation and updates to visible content.
+    ///
+    /// Apply this modifier to the enclosing `List` for native row insertions, removals and moves.
+    /// For other layouts, apply it to an ``AsyncContent`` or an ancestor. The nearest configuration
+    /// replaces both inherited choices. A `nil` choice preserves the caller's animation.
+    ///
+    /// The initial presentation receives no animation from Ensemble. Retained and latest values
+    /// share content identity. A refresh that reorders retained rows uses `content`, even when
+    /// loading and success arrive together. A change of presentation takes priority over a value
+    /// update in the same snapshot. No whole-value comparison is required.
+    ///
+    /// - Parameters:
+    ///   - phase: The animation for switching between hidden, placeholder, real content and failure.
+    ///   - content: The animation for changes while real content remains visible.
+    /// - Returns: A view that applies the selected animation to descendant presentation updates.
+    public func asyncContentAnimations(
+        phase: Animation? = nil,
+        content: Animation? = nil
+    ) -> some View {
+        environment(\.ensembleAnimations, AsyncContentAnimations(phase: phase, content: content))
+            .transaction { transaction in
+                applyAsyncContentAnimation(transaction.asyncContentAnimation, to: &transaction)
+            }
+    }
+
     /// Sets the animation used when descendant async content changes phase.
     ///
     /// The configuration cascades through the environment to ``AsyncContent`` instances. Apply it
@@ -50,7 +94,9 @@ extension View {
     /// - Parameter animation: The animation for descendant post-mount phase changes, or `nil` to
     ///   clear inherited phase-animation configuration without removing the caller's animation.
     /// - Returns: A view with the phase-animation configuration in its environment.
+    @available(*, deprecated, message: "Use asyncContentAnimations(phase:) on the container. Use content: for updates to retained content.")
     public func phaseAnimation(_ animation: Animation?) -> some View {
         environment(\.ensemblePhaseAnimation, animation)
+            .environment(\.ensembleAnimations, nil)
     }
 }

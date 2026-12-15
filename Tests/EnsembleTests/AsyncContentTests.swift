@@ -220,7 +220,7 @@ struct AsyncContentTests {
     func configuredPhaseAnimation() {
         var transaction = Transaction(animation: .linear)
 
-        applyAsyncContentPhaseAnimation(.snappy, to: &transaction)
+        applyAsyncContentAnimation(.snappy, to: &transaction)
 
         #expect(transaction.animation == .snappy)
     }
@@ -229,7 +229,7 @@ struct AsyncContentTests {
     func nilPhaseAnimationPreservesInheritedTransaction() {
         var transaction = Transaction(animation: .default)
 
-        applyAsyncContentPhaseAnimation(nil, to: &transaction)
+        applyAsyncContentAnimation(nil, to: &transaction)
 
         #expect(transaction.animation == .default)
         #expect(transaction.disablesAnimations == false)
@@ -240,7 +240,7 @@ struct AsyncContentTests {
         var transaction = Transaction()
         transaction.disablesAnimations = true
 
-        applyAsyncContentPhaseAnimation(.snappy, to: &transaction)
+        applyAsyncContentAnimation(.snappy, to: &transaction)
 
         #expect(transaction.animation == nil)
         #expect(transaction.disablesAnimations)
@@ -253,11 +253,11 @@ struct AsyncContentTests {
             Text("\(value)")
         }
         #expect(content.presentation.phase == .empty)
-        #expect(content.rendering.kind == .content)
+        #expect(content.rendering.kind == .placeholder)
 
         data.beginLoading()
         #expect(content.presentation.phase == .loading)
-        #expect(content.rendering.kind == .content)
+        #expect(content.rendering.kind == .placeholder)
 
         data.set(42)
         #expect(content.presentation.phase == .content)
@@ -296,7 +296,7 @@ struct AsyncContentTests {
         #expect(content.rendering.kind == .content)
     }
 
-    @Test("Latest, retained, and placeholder presentations are all content")
+    @Test("Latest and retained share an animation category distinct from placeholders")
     func successfulPresentationCategories() {
         let latest = AsyncContentRendering<Int>.content(1, .latest)
         let retained = AsyncContentRendering<Int>.content(1, .retained)
@@ -304,7 +304,7 @@ struct AsyncContentTests {
 
         #expect(latest.kind == .content)
         #expect(retained.kind == .content)
-        #expect(placeholder.kind == .content)
+        #expect(placeholder.kind == .placeholder)
     }
 
     @Test("A placeholder keeps real content through refresh and failure by default")

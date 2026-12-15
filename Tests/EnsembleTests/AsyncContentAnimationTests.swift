@@ -284,6 +284,133 @@ struct AsyncContentAnimationTests {
         #expect(probe.animation(for: 43) == nil)
     }
 
+    @Test("Presentation and retained updates use independent transactions")
+    func presentationAnimations() async throws {
+        let data = ViewData<Int>()
+        let probe = AnimationProbe()
+        let host = makeHost(
+            AsyncContent(data, placeholder: 0) { value, source in
+                ProbeView(value: value, tag: String(describing: source), probe: probe)
+            }
+            .asyncContentAnimations(phase: .easeInOut, content: .snappy)
+        )
+        try await render(host) { probe.contains(0) }
+        #expect(probe.animation(for: 0) == nil)
+        data.set(1)
+        try await render(host) { probe.contains(1) }
+        #expect(probe.animation(for: 1) == .easeInOut)
+        data.set(2)
+        try await render(host) { probe.contains(2) }
+        #expect(probe.animation(for: 2) == .snappy)
+        data.beginLoading()
+        try await render(host) { probe.contains(2, tag: "retained") }
+        data.set(3)
+        try await render(host) { probe.contains(3) }
+        #expect(probe.animation(for: 3) == .snappy)
+        data.replace(value: .available(4), error: AnimationError.expected)
+        try await render(host) { probe.contains(4) }
+        #expect(probe.animation(for: 4) == .snappy)
+    }
+
+    @Test("Nearer nil choices preserve caller values and disabled updates stay unanimated")
+    func presentationOverrides() async throws {
+        let data = ViewData<Int>()
+        let primary = AnimationProbe()
+        let secondary = AnimationProbe()
+        let host = makeHost(
+            VStack {
+                AsyncContent(data, placeholder: 0) { value, _ in
+                    ProbeView(value: value, probe: primary)
+                }
+                .asyncContentAnimations(phase: nil, content: .snappy)
+                AsyncContent(data, placeholder: 0) { value, _ in
+                    ProbeView(value: value, probe: secondary)
+                }
+            }
+            .asyncContentAnimations(phase: .easeInOut, content: nil)
+        )
+        try await render(host) { primary.contains(0) && secondary.contains(0) }
+        var caller = Transaction(animation: .linear)
+        caller[CallerTransactionKey.self] = 23
+        withTransaction(caller) { data.set(1) }
+        try await render(host) { primary.contains(1) && secondary.contains(1) }
+        #expect(primary.animation(for: 1) == .linear)
+        #expect(secondary.animation(for: 1) == .easeInOut)
+        #expect(secondary.callerValue(for: 1) == 23)
+        withTransaction(caller) { data.set(2) }
+        try await render(host) { primary.contains(2) && secondary.contains(2) }
+        #expect(primary.animation(for: 2) == .snappy)
+        #expect(secondary.animation(for: 2) == .linear)
+        #expect(primary.callerValue(for: 2) == 23)
+        var disabled = Transaction()
+        disabled.disablesAnimations = true
+        withTransaction(disabled) { data.set(3) }
+        try await render(host) { primary.contains(3) }
+        #expect(primary.animation(for: 3) == nil)
+    }
+
+    @Test("List selects phase for optional visibility and content for retained updates",
+          arguments: [(false, false), (false, true), (true, false), (true, true)])
+    func listPresentationAnimations(phase: Bool, content: Bool) async throws {
+        let data = ViewData<[Int]?>(.available(nil))
+        let marker = ListMovementProbe()
+        let host = makeHost(List {
+            AsyncContent(unwrapping: data) { rows, _ in
+                ForEach(rows, id: \.self) { row in Text("Row \(row)") }
+            }
+            ListMovementMarker(probe: marker)
+        }.asyncContentAnimations(phase: phase ? .default : nil, content: content ? .default : nil))
+        let window = show(host)
+        defer { window.orderOut(nil) }
+        try await render(host) { marker.view != nil }
+        try await Task.sleep(for: .milliseconds(100))
+        var before = try #require(marker.position)
+        data.set([1])
+        #expect(try await observeMovement(host, marker: marker, from: before) == phase)
+        before = try #require(marker.position)
+        data.beginLoading()
+        data.set([2, 1, 3])
+        #expect(try await observeMovement(host, marker: marker, from: before) == content)
+        before = try #require(marker.position)
+        data.set(nil)
+        #expect(try await observeMovement(host, marker: marker, from: before) == phase)
+    }
+
+    @Test("A list can animate stable row moves and leave another region immediate")
+    func listReorder() async throws {
+        let first = ViewData(.available([1, 2, 3]))
+        let second = ViewData(.available([4, 5, 6]))
+        let animated = ListMovementProbe()
+        let immediate = ListMovementProbe()
+        let host = makeHost(List {
+            AsyncContent(first) { rows, _ in
+                ForEach(rows, id: \.self) { row in
+                    if row == 1 { ListMovementMarker(probe: animated) }
+                    else { Text("Row \(row)") }
+                }
+            }
+            AsyncContent(second) { rows, _ in
+                ForEach(rows, id: \.self) { row in
+                    if row == 4 { ListMovementMarker(probe: immediate) }
+                    else { Text("Row \(row)") }
+                }
+            }
+            .asyncContentAnimations(phase: .default)
+        }.asyncContentAnimations(content: .default))
+        let window = show(host)
+        defer { window.orderOut(nil) }
+        try await render(host) { animated.view != nil && immediate.view != nil }
+        try await Task.sleep(for: .milliseconds(100))
+
+        // Give each change its own layout pass. AppKit can merge simultaneous section diffs.
+        let firstPosition = try #require(animated.position)
+        first.set([3, 2, 1])
+        #expect(try await observeMovement(host, marker: animated, from: firstPosition))
+        let secondPosition = try #require(immediate.position)
+        second.set([6, 5, 4])
+        #expect(try await !observeMovement(host, marker: immediate, from: secondPosition))
+    }
+
     private func makeHost<Content: View>(_ fixture: Content) -> NSHostingView<Content> {
         let host = NSHostingView(rootView: fixture)
         host.frame = NSRect(x: 0, y: 0, width: 320, height: 400)

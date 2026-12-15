@@ -126,6 +126,7 @@ enum AsyncContentRendering<Value> {
 
 enum AsyncContentRenderingKind: Equatable {
     case hidden
+    case placeholder
     case content
     case failure
 }
@@ -152,6 +153,7 @@ extension AsyncContentRendering {
     var kind: AsyncContentRenderingKind {
         switch self {
         case .hidden: .hidden
+        case .content(_, .placeholder): .placeholder
         case .content: .content
         case .failure: .failure
         }
@@ -193,6 +195,31 @@ enum AsyncContentData<Value> {
             )
         }
     }
+
+    // Resolve the next branch using exactly the same policies as the renderer. Capture only
+    // the policies and a weak data reference, never the view, its builders or a previous value.
+    func animationSelection(
+        _ animations: AsyncContentAnimations,
+        from shown: AsyncContentRenderingKind,
+        loadingPolicy: AsyncContentLoadingPolicy<Value>,
+        failureRendering: AsyncContentFailureRendering
+    ) -> AsyncContentAnimationSelection? {
+        guard animations.phase != nil || animations.content != nil else { return nil }
+        func selection<Input>(
+            for data: ViewData<Input>, project: @escaping (Input) -> Value?
+        ) -> AsyncContentAnimationSelection {
+            AsyncContentAnimationSelection(animations: animations, shown: shown) { [weak data] in
+                data?.untrackedPresentation.asyncContentPresentation(
+                    loadingPolicy: loadingPolicy, failureRendering: failureRendering, project: project
+                ).rendering.kind ?? .hidden
+            }
+        }
+
+        switch self {
+        case .value(let data): return selection(for: data) { .some($0) }
+        case .optionalValue(let data): return selection(for: data) { $0 }
+        }
+    }
 }
 
 struct AsyncContentPresentation<Value> {
@@ -212,17 +239,11 @@ struct AsyncContentPresentation<Value> {
 /// apply only to the content produced by this instance, whether that content is a row, section, or
 /// larger region composed by the app.
 ///
-/// Phase changes do not receive a phase animation by default. Use ``View/phaseAnimation(_:)`` to
-/// animate changes between empty, loading, successful, and failed phases, including
-/// placeholder-to-success replacement.
-/// The initial presentation does not receive a phase animation.
+/// Use `asyncContentAnimations(phase:content:)` on the enclosing list or this view to animate
+/// presentation changes and updates within visible content independently. Both default to the
+/// caller's transaction. An ancestor controls insertion or removal of the entire instance.
 ///
-/// Latest, retained, and placeholder values share content identity. Changes within the same phase
-/// render the incoming snapshot directly and inherit the consumer's current transaction.
-///
-/// Phase animation also covers policy-driven insertion and removal, such as hidden loading content
-/// becoming visible on success. It does not configure a SwiftUI transition modifier. Insertion or
-/// removal of the entire `AsyncContent` by an ancestor uses that ancestor's transaction.
+/// Latest, retained and placeholder values share content identity.
 ///
 /// Rendering source-backed data requests its connection, even when the initial presentation is
 /// hidden. Source startup is scheduled outside view rendering and remains owned by the model;
@@ -231,7 +252,8 @@ public struct AsyncContent<Value, Content: View, FailureContent: View>: View {
     private let data: AsyncContentData<Value>
     private let loadingPolicy: AsyncContentLoadingPolicy<Value>
     private let failureRendering: AsyncContentFailureRendering
-    @Environment(\.ensemblePhaseAnimation) private var configuredPhaseAnimation
+    @Environment(\.ensembleAnimations) private var animations
+    @Environment(\.ensemblePhaseAnimation) private var legacyAnimation
     @State private var observation = AsyncContentObservation()
     private let content: (Value, AsyncContentSource) -> Content
     private let failureContent: (any Error, ViewDataRetryAction?) -> FailureContent
@@ -240,18 +262,25 @@ public struct AsyncContent<Value, Content: View, FailureContent: View>: View {
     public var body: some View {
         let _ = data.connect()
         let observation = observation
-        let _ = observation.bind(to: data.presentationSource, animation: configuredPhaseAnimation)
         let _ = observation.revision
-        let presentation = data.presentation(
-            loadingPolicy: loadingPolicy,
-            failureRendering: failureRendering
+        let snapshot = presentation
+        let lifecycleAnimation = animations == nil ? legacyAnimation : nil
+        let _ = observation.bind(
+            to: data.presentationSource,
+            animation: lifecycleAnimation,
+            selection: animations.flatMap { animations in
+                data.animationSelection(
+                    animations, from: snapshot.rendering.kind,
+                    loadingPolicy: loadingPolicy, failureRendering: failureRendering
+                )
+            }
         )
 
         AsyncContentRenderer(
-            rendering: presentation.rendering,
-            presentationRevision: presentation.revision,
-            phase: presentation.phase,
-            phaseAnimation: configuredPhaseAnimation,
+            rendering: snapshot.rendering,
+            presentationRevision: snapshot.revision,
+            phase: snapshot.phase,
+            phaseAnimation: lifecycleAnimation,
             content: content,
             failureContent: failureContent
         )
@@ -415,12 +444,12 @@ extension AsyncContent {
     }
 }
 
-func applyAsyncContentPhaseAnimation(
-    _ phaseAnimation: Animation?,
+func applyAsyncContentAnimation(
+    _ animation: Animation?,
     to transaction: inout Transaction
 ) {
-    guard let phaseAnimation, !transaction.disablesAnimations else { return }
-    transaction.animation = phaseAnimation
+    guard let animation, !transaction.disablesAnimations else { return }
+    transaction.animation = animation
 }
 
 // The observable revision is forwarded at mutation time, before List performs its structural diff.
@@ -430,18 +459,28 @@ final class AsyncContentObservation: ViewDataPresentationObserver {
     var revision: UInt = 0
     @ObservationIgnored private weak var source: (any ViewDataPresentationSource)?
     @ObservationIgnored private var animation: Animation?
+    @ObservationIgnored private var selection: AsyncContentAnimationSelection?
 
-    func bind(to source: any ViewDataPresentationSource, animation: Animation?) {
+    func bind(
+        to source: any ViewDataPresentationSource,
+        animation: Animation?,
+        selection: AsyncContentAnimationSelection? = nil
+    ) {
         if self.source !== source {
             self.source?.removePresentationObserver(self)
             self.source = source
             source.addPresentationObserver(self)
         }
         self.animation = animation
+        self.selection = selection
     }
 
-    func viewDataDidUpdate(phaseChanged: Bool) {
-        if phaseChanged, let animation {
+    func viewDataDidUpdate(phaseChanged: Bool, valueWritten: Bool) {
+        if let requested = selection?.animation(phaseChanged: phaseChanged, valueWritten: valueWritten) {
+            withTransaction(\.asyncContentAnimation, requested) {
+                revision &+= 1
+            }
+        } else if phaseChanged, let animation {
             // Set only this transaction property; custom caller transaction values remain intact.
             withTransaction(\.animation, animation) {
                 revision &+= 1
@@ -449,6 +488,22 @@ final class AsyncContentObservation: ViewDataPresentationObserver {
         } else {
             revision &+= 1
         }
+    }
+}
+
+struct AsyncContentAnimationSelection {
+    let animations: AsyncContentAnimations
+    let shown: AsyncContentRenderingKind
+    let resolve: () -> AsyncContentRenderingKind
+
+    func animation(phaseChanged: Bool, valueWritten: Bool) -> Animation? {
+        guard phaseChanged || valueWritten else { return nil }
+        let next = resolve()
+        if shown != next { return animations.phase }
+        // List can use the first transaction when loading and success arrive in one turn.
+        // Prepare retained rows for changes and an empty or placeholder region for insertion.
+        if next == .content { return animations.content }
+        return phaseChanged ? animations.phase : nil
     }
 }
 
@@ -474,7 +529,7 @@ private struct AsyncContentRenderer<Value, Content: View, FailureContent: View>:
             }
         }
         .transaction(value: phase) { transaction in
-            applyAsyncContentPhaseAnimation(phaseAnimation, to: &transaction)
+            applyAsyncContentAnimation(phaseAnimation, to: &transaction)
         }
     }
 }
