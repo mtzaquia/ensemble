@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Use `sink.set(value)` and `sink.fail(error)` in adapters and producers.
+  `sink.receive(.success(value))` also works without specifying a failure type.
 - `.asyncContentAnimations(phase:content:)` separates presentation changes from updates to
   visible content, including retained rows. Apply it to the enclosing list for native row motion.
   Use `.phaseTransition(_:)` to choose an insertion and removal effect.

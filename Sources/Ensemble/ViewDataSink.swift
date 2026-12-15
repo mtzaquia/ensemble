@@ -37,6 +37,18 @@ public struct ViewDataSink<Value> {
         deliver(change)
     }
 
+    /// Publishes a success, including a successful `nil` when `Value` is optional.
+    public func set(_ value: Value) {
+        apply(.result(.success(value)))
+    }
+
+    /// Publishes a failure while retaining the latest success and keeping the subscription alive.
+    ///
+    /// Use ``replace(value:error:)`` when the same event also supplies a new value.
+    public func fail(_ error: any Error) {
+        apply(.result(.failure(error)))
+    }
+
     /// Replaces the value and error in one presentation change.
     ///
     /// An unavailable value clears any previous success. With no error, the resulting phase
@@ -50,12 +62,19 @@ public struct ViewDataSink<Value> {
     /// A success replaces the latest value. A failure enters the failure phase while preserving
     /// the latest successful value.
     ///
+    /// Pass an existing typed `Result` here. For a plain value, use ``set(_:)``.
+    ///
     /// - Parameter result: The accepted result to apply.
     public func receive<Failure: Error>(_ result: Result<Value, Failure>) {
         switch result {
-        case .success(let value): apply(.result(.success(value)))
-        case .failure(let error): apply(.result(.failure(error)))
+        case .success(let value): set(value)
+        case .failure(let error): fail(error)
         }
+    }
+
+    /// Accepts a result such as `sink.receive(.success(value))` without a typed failure.
+    public func receive(_ result: Result<Value, any Error>) {
+        apply(.result(result))
     }
 
     /// Applies a loadable source's result or reset.

@@ -63,6 +63,24 @@ struct ViewDataReceiveTests {
         #expect(data.latestValue == .available(7))
     }
 
+    @Test("Sink shortcuts publish one outcome and accept inferred results")
+    func sinkOutcomes() throws {
+        var changes: [ViewDataChange<Int?>] = []
+        let sink = ViewDataSink<Int?> { changes.append($0) }
+        sink.set(nil)
+        sink.fail(AdaptedFailure.offline)
+        sink.receive(.success(13))
+        sink.receive(.failure(AdaptedFailure.offline))
+        try #require(changes.count == 4)
+        guard case .result(.success(nil)) = changes[0],
+              case .result(.failure(AdaptedFailure.offline)) = changes[1],
+              case .result(.success(13)) = changes[2],
+              case .result(.failure(AdaptedFailure.offline)) = changes[3] else {
+            Issue.record("Expected two successes and two incremental failures in order")
+            return
+        }
+    }
+
     @Test("Adapters become obsolete when factory inputs change")
     func adapterRebinding() async throws {
         let source = AdaptedSource()
@@ -87,9 +105,13 @@ struct ViewDataReceiveTests {
         let replacement = AdaptedSource()
         dataFixture.factory = replacement.values
         try #require(await eventually { replacement.connections == 1 })
+        let revision = observation.revision
+        sink.set(9)
+        sink.fail(AdaptedFailure.offline)
         sink.reset()
         sink.receive(Result<Int, AdaptedFailure>.success(999))
         sink.replace(value: .unavailable, error: nil)
+        #expect(observation.revision == revision)
         #expect(data.latestValue == .available(11))
         replacement.emit(.reset)
         #expect(await eventually { data.latestValue == .unavailable })

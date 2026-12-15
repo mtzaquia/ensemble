@@ -432,7 +432,7 @@ final class ViewDataBinding<Value> {
                 // Producer cancellation settles loading without disabling the retry action.
             } catch {
                 guard !Task.isCancelled else { return }
-                sink.receive(Result<Value, any Error>.failure(error))
+                sink.fail(error)
             }
         }
     }

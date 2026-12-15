@@ -98,7 +98,7 @@ extension ViewDataProducer where Self: AsyncSequence, Updates == Self {
 extension ViewDataProducer where Updates.Element == Value {
     /// Presents each value as a success.
     public func viewDataReceive(_ value: Value, into sink: ViewDataSink<Value>) {
-        sink.receive(Result<Value, Never>.success(value))
+        sink.set(value)
     }
 }
 
