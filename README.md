@@ -20,7 +20,7 @@ One-shot operations use `await entries.load(...)` on ordinary `ViewData`.
 - Keep useful data visible while a refresh is loading or fails.
 - Recover after a failure without terminating the stream.
 - Reload cold sources by resubscribing or signal hot producers through a refresh action.
-- Animate presentation presence separately from caller-owned successful-content changes.
+- Animate presentation changes independently of updates to visible content.
 
 ```swift
 AsyncContent(viewModel.entries) { entries, _ in
@@ -183,7 +183,10 @@ keep their v3.1 defaults. See [migrating existing calls](docs/presentation-polic
 
 Pass `placeholder:` for skeletons and redact only `source == .placeholder`.
 Successful empty collections and successful optional `nil` remain distinct from unavailable data.
-The [presentation guide](docs/presentation-policies.md) covers loading, failure, and animation.
+On the development branch, apply `.asyncContentAnimations(phase: .default, content: .default)`
+to a `List` to animate both section visibility and row updates. Omit either choice to leave
+it to the caller. Outside lists, `.phaseTransition(.opacity)` gives the incoming and outgoing
+views a fade. See [animation patterns and migration](docs/presentation-policies.md#own-animation-at-the-right-boundary).
 
 ## Documentation
 

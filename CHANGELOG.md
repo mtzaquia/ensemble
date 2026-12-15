@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `.asyncContentAnimations(phase:content:)` separates presentation changes from updates to
+  visible content, including retained rows. Apply it to the enclosing list for native row motion.
+  Use `.phaseTransition(_:)` to choose an insertion and removal effect.
+- Deprecated `.phaseAnimation(_:)`, `ViewData.latestValueRevision` and `ViewDataLatestValueRevision`.
+  The new phase choice follows visible presentation. The deprecated modifier follows lifecycle
+  changes. See [migrating existing animations](docs/presentation-policies.md#migrate-existing-animations).
 - `ViewData.load(_:)` skips work and leaves presentation untouched when its caller is already
   cancelled. Cancellation from a loading observer also prevents the operation from starting.
 - **Behavior change** — New `AsyncContent` initializers default to `retaining: .always`.

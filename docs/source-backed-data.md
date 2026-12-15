@@ -383,8 +383,9 @@ producer's `viewDataReceive(_:into:)` with `updates:`, or the `receive:` adapter
 - Map `.resubscribe` to an omitted `refresh` argument, `.refresh(action)` to an owner-aware
   `refresh: { owner, _ in await owner.reload() }`, and `.disabled` to `allowsReload: false` on the macro.
   Hot refresh closures should await the producer's actual work.
-- Replace `transitionAnimation:` on `AsyncContent` with `.phaseAnimation(...)` on the instance or
-  an enclosing view. Phase animation is now opt-in; same-phase content animation remains caller-owned.
+- Replace `transitionAnimation:` on `AsyncContent` with `.asyncContentAnimations(phase:)` on
+  the enclosing list or the instance. Add `content:` for changes within visible content.
+  See [animation patterns](presentation-policies.md#own-animation-at-the-right-boundary).
 
 The Source lifecycle sample changes an explicit source identity and lets Observation rebind it while rows
 remain visible. Package tests cover dependency scope, input changes, stale callbacks, seeds, weak

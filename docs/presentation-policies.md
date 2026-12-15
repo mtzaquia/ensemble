@@ -210,109 +210,125 @@ successful result is retained.
 
 ## Own animation at the right boundary
 
-Phase changes and same-phase value updates have separate animation boundaries. Policy-driven
-insertion and removal are phase changes too: hidden loading content becoming visible on success
-uses the phase animation. When an ancestor independently inserts or removes the entire
-`AsyncContent` instance, that ancestor owns the transaction.
+On the development branch, `asyncContentAnimations(phase:content:)` gives each `AsyncContent`
+two independent choices. Both default to `nil`. Ensemble supplies no animation on first render.
 
-### Opt into internal phase animation
+- **Phase** covers a switch between hidden, placeholder, real content and failure views.
+  A successful `nil` from `unwrapping:` can remove visible content even though the data's
+  lifecycle phase stays at `.success`.
+- **Content** covers updates while real content stays visible. Latest and retained values
+  share identity. A refresh that reorders retained rows uses the content animation. So can
+  animatable details that depend on the change between `.latest` and `.retained`.
 
-Use `.phaseAnimation(_:)` to animate changes between the underlying data's empty, loading,
-successful, and failed phases. No phase animation is supplied by default, preserving existing
-placeholder-to-content behavior:
+A single update that both supplies a value and changes the presentation uses the phase choice.
+For example, the first nonempty result replacing a placeholder uses phase. Inserting the first
+row into an already presented successful empty collection uses content.
 
-```swift
-AsyncContent(
-  viewModel.entries,
-  placeholder: Entry.placeholders,
-  retaining: .unlessFailure
-) { entries, source in
-  EntryRows(entries)
-    .redacted(reason: source == .placeholder ? .placeholder : [])
-} failure: { error, _ in
-  Text(error.localizedDescription)
-}
-.phaseAnimation(.snappy)
-```
+### Animate independent regions in a list
 
-The initial presentation does not receive a phase animation. Later phase changes—including
-placeholder-to-success, success-to-loading with retained content, and failure recovery—receive
-the configured animation inside this AsyncContent. Policy-selected rendering and lifecycle remain
-distinct: a loading phase can still render retained rows, and retry can keep failure content
-visible while the phase is loading.
-
-The modifier is available on any `View`. Its configuration cascades through the environment to
-descendant `AsyncContent` instances, including nested instances. Apply it directly to one instance
-or to an enclosing container to configure a region:
-
-```swift
-VStack {
-  AsyncContent(viewModel.profile) { profile, _ in
-    ProfileSummary(profile)
-  }
-  AsyncContent(viewModel.entries) { entries, _ in
-    EntryRows(entries)
-  }
-  .phaseAnimation(nil)
-}
-.phaseAnimation(.snappy)
-```
-
-Here the profile inherits `.snappy`; the entries clear that phase-animation configuration. The
-nearest modifier wins, following normal SwiftUI environment precedence. Each instance supplies
-an animated transaction only when its own phase changes. The presentation update is forwarded in
-that transaction before the surrounding container performs its structural diff. A `List` can
-therefore animate phase-driven insertions and removals without its own `.animation` modifier.
-Rendered descendants can animate too. The container may reposition neighboring rows as it reflows;
-unrelated presentation updates are not wrapped in that instance's phase-animation transaction.
-
-A non-`nil` phase animation replaces the inherited animation for the presentation update when the
-phase changes, including when that update inserts, removes, or replaces rendered views. Passing
-`.phaseAnimation(nil)` supplies no phase animation and leaves the inherited transaction intact.
-An explicit `nil` overrides inherited phase-animation configuration; it does not strip an animation
-already supplied by an ancestor's transaction.
-Updates within the same phase, including success-to-success value replacement, receive no phase
-animation and preserve their inherited transaction.
-
-This modifier preserves the existing content subtree identity and adds no layout container. It
-does not choose a visual transition effect; SwiftUI `.transition` and `.contentTransition`
-modifiers remain owned by the views that support them.
-
-The former `transitionAnimation` initializer parameter has been removed. To migrate an explicit
-animation, apply `.phaseAnimation(animation)` to the instance instead. Unlike the former parameter,
-the modifier also covers placeholder replacement and phase changes that keep the rendering category
-unchanged. Omitting it supplies no local animation, including for hidden/content/failure changes.
-
-### Animate updates within successful content
-
-The consumer owns successful-value animation because it knows the relevant identity and domain
-fields. Attach array-replacement animation to the container that performs layout:
+Put the modifier on the `List` that lays out the rows. Give each row a stable ID across updates.
 
 ```swift
 List {
-  AsyncContent(viewModel.entries) { entries, _ in
-    ForEach(entries) { entry in
-      EntryRow(entry: entry)
-        .animation(.snappy, value: entry.amount)
+  AsyncContent(viewModel.pinned) { entries, _ in
+    Section("Pinned") {
+      ForEach(entries) { entry in EntryRow(entry: entry) }
+    }
+  }
+
+  AsyncContent(viewModel.recent) { entries, _ in
+    Section("Recent") {
+      ForEach(entries) { entry in EntryRow(entry: entry) }
     }
   }
 }
-.animation(.snappy, value: viewModel.entries.latestValueRevision)
+.asyncContentAnimations(phase: .default, content: .default)
 ```
 
-The first read enables equality checks. The revision advances when an available value replaces
-an unequal available value, even when a snapshot also reports a refresh error. Equal `Equatable`
-replacements retain the new instance without advancing. Non-`Equatable` replacements count as
-changes. First availability, reset, phase changes alone, and retry changes leave the revision
-unchanged. Values from different `ViewData` instances compare unequal.
+| Desired list behavior | Modifier on the list |
+| --- | --- |
+| Let the caller control all motion | Omit the modifier |
+| Animate entire regions appearing or disappearing | `.asyncContentAnimations(phase: .default)` |
+| Animate changes to rows in existing regions | `.asyncContentAnimations(content: .default)` |
+| Animate both | `.asyncContentAnimations(phase: .default, content: .default)` |
 
-`latestValueRevision` follows whole-value equality. To animate insertion, removal, and
-reordering based on stable IDs, derive an ID array from `latestValue` and use it as the animation
-key on the enclosing layout container. In a `List`, the container performs the structural diff.
-A key derived directly from availability can also change on first success and reset. Use the
-revision when those transitions should follow the separate phase-animation policy.
+The nearest modifier replaces **both** inherited choices. For example, to skip phase animation
+for Recent, keep the modifier on the list and add `.asyncContentAnimations(content: .default)`
+to the second `AsyncContent`. To clear both choices in a subtree, use `.asyncContentAnimations()`.
 
-Use `phase.kind` separately when a larger view should respond to lifecycle rather than data.
+SwiftUI controls native list timing. Neighboring rows may move to make space. On macOS, a
+single native list can animate simultaneous changes in two sections even when only one requests
+motion. Use separate containers when strict isolation is essential. An ancestor that inserts or
+removes an entire `AsyncContent` instance controls that change itself.
+
+### Choose a transition outside a list
+
+Set the insertion and removal effect independently of the timing for changes within the card.
+
+```swift
+AsyncContent(viewModel.profile, placeholder: Profile.placeholder) { profile, source in
+  ProfileCard(profile: profile, source: source)
+} failure: { error, _ in
+  Text(error.localizedDescription)
+}
+.phaseTransition(.opacity)
+.asyncContentAnimations(phase: .easeInOut, content: .snappy)
+```
+
+The placeholder fades into the card. Later edits to the visible card use `.snappy`. An initial
+failure fades in the error view. A failed refresh keeps the card by default. Use
+`retaining: .unlessFailure` to transition to the error view instead.
+
+Without an explicit transition the placeholder and real value share the same content subtree.
+Setting a transition gives the placeholder a separate identity, so its local view state ends
+when real content appears. Latest and retained content still share state. Set
+`.phaseTransition(nil)` to clear an inherited transition. Changing whether a transition is
+installed can recreate the subtree.
+
+### Control timing and inheritance
+
+```swift
+.phaseTransition(.opacity.animation(.snappy))
+.asyncContentAnimations(phase: .easeInOut, content: .linear)
+```
+
+Here the fade uses `.snappy`, other animatable changes in the phase transaction use
+`.easeInOut`, and later updates to visible content use `.linear`. A plain `.opacity` uses
+the phase transaction. An explicit `.opacity.animation(nil)` makes the fade immediate.
+
+A `nil` animation means Ensemble supplies no animation for that choice. A caller's
+`withAnimation` or a transition's own animation can still animate the change.
+To suppress animation for a synchronous update, disable it on that update's SwiftUI transaction.
+
+```swift
+var transaction = Transaction(animation: nil)
+transaction.disablesAnimations = true
+withTransaction(transaction) {
+  viewModel.entries.reset()
+}
+```
+
+This applies to the synchronous reset. A later asynchronous result has its own transaction.
+When a producer receives a value and a refresh error together, publish them with
+`sink.replace(value:error:)`. Splitting one snapshot into two writes can give the native
+list an intermediate transaction and cause a jump.
+
+### Migrate existing animations
+
+Remove `.animation(..., value: data.latestValueRevision)` from the list and replace the old
+`.phaseAnimation(...)` with one `.asyncContentAnimations(phase:content:)` on the list.
+The deprecated APIs keep their 3.x behavior.
+
+| Previous intent | Replacement |
+| --- | --- |
+| Animate appearances, disappearances and placeholder replacement | `.asyncContentAnimations(phase: .default)` |
+| Animate reorders, including retained refreshes | `.asyncContentAnimations(content: .default)` |
+| Observe every lifecycle change, including loading over retained rows | Use `data.phase.kind` on the view that displays lifecycle state |
+| Animate only changes in a particular field | Use SwiftUI's `.animation(_:value:)` on that field's view |
+
+The old phase modifier follows the data lifecycle. The new phase choice follows visible
+presentation. The old revision compares whole values after its first read. The new modifiers
+do not compare payloads, require `Equatable`, or force replacement of rows with stable IDs.
 
 ## Compose independent regions
 
