@@ -40,10 +40,13 @@ public nonisolated enum ViewDataLoadRequest: Hashable, Sendable {
     case reload(ViewDataReloadReason)
 }
 
-/// One presentation change applied synchronously to a connected destination.
+/// The single presentation update for a source element. Return `nil` from a mapping to skip it.
 public nonisolated enum ViewDataChange<Value> {
-    /// A success supplies a value. A failure keeps the destination's last successful value.
-    case result(Result<Value, any Error>)
+    /// Publishes a success, including a successful `nil` when `Value` is optional.
+    case set(Value)
+
+    /// Publishes a failure while retaining the last successful value.
+    case fail(any Error)
 
     /// Replaces availability and error together. Unavailable input clears any previous value,
     /// even when the snapshot reports a failure. An available optional `nil` remains available.
@@ -51,26 +54,38 @@ public nonisolated enum ViewDataChange<Value> {
 
     /// Clears the previous value and error while keeping the subscription alive.
     case reset
+
+    /// Converts a Swift result into a success or a failure that retains the last success.
+    public init<Failure: Error>(_ result: Result<Value, Failure>) {
+        switch result {
+        case .success(let value): self = .set(value)
+        case .failure(let error): self = .fail(error)
+        }
+    }
 }
 
 extension ViewDataChange: Sendable where Value: Sendable {}
 
-/// A source that owns its cache, update sequence, and loading policy.
+/// A source that owns its update sequence, loading policy, and optional cache.
 ///
-/// Return a producer from `@ViewDataSource(producer:)`. The default receiver handles streams
-/// of `Value`, `Result<Value, Failure>`, or ``ViewDataChange``. Implement ``viewDataReceive(_:into:)``
-/// to adapt custom elements, filter updates, or publish several changes.
+/// Return a producer from `@ViewDataSource(producer:)`. The default mapping handles streams
+/// of `Value`, `Result<Value, Failure>`, or ``ViewDataChange``. Implement ``viewDataChange(for:)``
+/// to adapt custom elements or filter updates.
 ///
 /// For a sequence of values or Swift results alone, use `@ViewDataSource(stream:refresh:)`.
 /// A producer that also conforms to `AsyncSequence` can use itself as its update sequence.
 public nonisolated protocol ViewDataProducer<Value> {
     /// The successful value presented by the destination's ``ViewData``.
+    ///
+    /// When using the default cache and mapping, Swift infers the entire element as `Value`.
+    /// For `Result<Int, Failure>` or `ViewDataChange<Int>` updates, declare `typealias Value = Int`
+    /// to present the underlying value.
     associatedtype Value
 
     /// The sequence returned for each subscription. Its elements can differ from ``Value``.
     associatedtype Updates: AsyncSequence
 
-    /// The successful value already held by the producer, if any.
+    /// The successful value already held by the producer. Defaults to `.unavailable`.
     ///
     /// Ensemble reads this on first access and again after creating the first iterator, before
     /// requesting work. An identity change creates a producer at connection time and reads it once.
@@ -82,11 +97,11 @@ public nonisolated protocol ViewDataProducer<Value> {
     /// iterator creation, or buffer or replay updates until the subscription is ready.
     @MainActor func viewDataUpdates() -> Updates
 
-    /// Applies an accepted element on the main actor.
+    /// Maps an element synchronously on the main actor. Return `nil` to skip it.
     ///
-    /// Skip an element by returning without calling the sink. Each call publishes separately.
-    /// Use ``ViewDataSink/replace(value:error:)`` to apply availability and error together.
-    @MainActor func viewDataReceive(_ element: Updates.Element, into sink: ViewDataSink<Value>)
+    /// Ensemble applies the change after this method returns if the connection is still current.
+    /// Use `.snapshot(value:error:)` to replace availability and error together.
+    @MainActor func viewDataChange(for element: Updates.Element) -> ViewDataChange<Value>?
 
     /// Requests work and awaits its completion. Publish outcomes through the update sequence.
     ///
@@ -101,24 +116,23 @@ extension ViewDataProducer where Self: AsyncSequence, Updates == Self {
     public func viewDataUpdates() -> Self { self }
 }
 
-extension ViewDataProducer where Updates.Element == Value {
-    /// Presents each value as a success.
-    public func viewDataReceive(_ value: Value, into sink: ViewDataSink<Value>) {
-        sink.set(value)
+extension ViewDataProducer {
+    /// Starts without a cached value unless the producer supplies one.
+    public var availability: ViewDataAvailability<Value> { .unavailable }
+
+    /// Maps a Swift result to a success or a failure that retains the last success.
+    public func viewDataChange<Failure: Error>(for result: Result<Value, Failure>) -> ViewDataChange<Value>?
+    where Updates.Element == Result<Value, Failure> {
+        ViewDataChange(result)
     }
 }
 
-extension ViewDataProducer {
-    /// Presents a success or a failure that retains the last successful value.
-    public func viewDataReceive<Failure: Error>(_ result: Result<Value, Failure>, into sink: ViewDataSink<Value>)
-    where Updates.Element == Result<Value, Failure> {
-        sink.receive(result)
-    }
+extension ViewDataProducer where Updates.Element == Value {
+    /// Presents each value as a success.
+    public func viewDataChange(for value: Value) -> ViewDataChange<Value>? { .set(value) }
 }
 
 extension ViewDataProducer where Updates.Element == ViewDataChange<Value> {
-    /// Applies the producer's presentation change directly.
-    public func viewDataReceive(_ change: ViewDataChange<Value>, into sink: ViewDataSink<Value>) {
-        sink.apply(change)
-    }
+    /// Passes through a change supplied by the producer.
+    public func viewDataChange(for change: ViewDataChange<Value>) -> ViewDataChange<Value>? { change }
 }

@@ -464,7 +464,7 @@ struct LoadableSourceTests {
         defer { withExtendedLifetime(model) {} }
         let data = model.native
         await data.reload()
-        try await observeChange(in: data) { model.changes.continuation.yield(.result(.failure(Offline()))) }
+        try await observeChange(in: data) { model.changes.continuation.yield(.fail(Offline())) }
         #expect(data.phase.kind == .failure)
         #expect(data.latestValue == .available(42))
         try await observeChange(in: data) {
@@ -472,14 +472,14 @@ struct LoadableSourceTests {
         }
         #expect(data.phase.kind == .failure)
         #expect(data.latestValue == .unavailable)
-        try await observeChange(in: data) { model.changes.continuation.yield(.result(.success(8))) }
+        try await observeChange(in: data) { model.changes.continuation.yield(.set(8)) }
         #expect(data.latestValue == .available(8))
         try await observeChange(in: data) { model.changes.continuation.yield(.reset) }
         #expect(data.phase.kind == .empty)
         #expect(data.latestValue == .unavailable)
     }
 
-    @Test("A custom receiver can override value delivery and skip elements")
+    @Test("A custom mapping can override value delivery and skip elements")
     func customDelivery() async throws {
         let model = SnapshotModel()
         defer { withExtendedLifetime(model) {} }
@@ -508,36 +508,43 @@ struct LoadableSourceTests {
         try await observeChange(in: data) { source.updates.continuation.yield(.value(42)) }
         #expect(data.latestValue == .available(42))
 
-        source.didReceiveFailure = { [weak data] in
-            #expect(data?.latestValue == .available(7))
-            #expect(data?.phase.kind == .failure)
+        source.onMappingFailure = { [weak data] in
+            #expect(data?.latestValue == .available(42))
+            #expect(data?.phase.kind == .success)
         }
-        source.updates.continuation.yield(.failedRefresh(retaining: 7, Offline()))
-        try await source.events.wait(.finished(0))
+        try await observeChange(in: data) {
+            source.updates.continuation.yield(.failedRefresh(retaining: 7, Offline()))
+        }
         #expect(data.latestValue == .available(7))
         #expect(data.phase.kind == .failure)
     }
 
-    @Test("A sink retained by a loadable producer cannot update a replacement connection")
-    func ignoresReplacedSink() async throws {
+    @Test("A producer replaced during mapping cannot publish its returned change")
+    func replacementDuringMapping() async throws {
         let model = CompoundLoadModel()
         defer { withExtendedLifetime(model) {} }
         let data = model.data
         let source = model.source
         data.connect()
         try await source.events.wait(.started(0))
-        source.updates.continuation.yield(.failedRefresh(retaining: 7, Offline()))
-        try await source.events.wait(.finished(0))
-        let obsoleteSink = try #require(source.lastSink)
-
         let replacement = CompoundLoadProducer()
-        model.source = replacement
+        source.onMappingFailure = { [weak model] in model?.source = replacement }
+        final class Observer: ViewDataPresentationObserver {
+            let data: ViewData<Int>
+            init(_ data: ViewData<Int>) { self.data = data }
+
+            func viewDataDidUpdate(phaseChanged: Bool, valueWritten: Bool) {
+                #expect(data.latestValue != .available(7))
+                #expect(data.phase.kind != .failure)
+            }
+        }
+        let observer = Observer(data)
+        data.addPresentationObserver(observer)
+        defer { data.removePresentationObserver(observer) }
+        source.updates.continuation.yield(.failedRefresh(retaining: 7, Offline()))
         try await replacement.events.wait(.started(0))
+        #expect(data.latestValue == .unavailable)
         try await observeChange(in: data) { replacement.updates.continuation.yield(.value(42)) }
-        obsoleteSink.receive(Result<Int, Never>.success(99))
-        obsoleteSink.receive(Result<Int, Offline>.failure(Offline()))
-        obsoleteSink.reset()
-        obsoleteSink.replace(value: .available(55), error: Offline())
         #expect(data.latestValue == .available(42))
         #expect(data.phase.kind == .success)
     }
@@ -635,25 +642,23 @@ private final class SnapshotModel {
 
 private struct ValueProducer<Element: Sendable>: ViewDataProducer, AsyncSequence {
     let stream: AsyncStream<Element>
-    var availability: ViewDataAvailability<Element> { .unavailable }
     nonisolated func makeAsyncIterator() -> AsyncStream<Element>.Iterator { stream.makeAsyncIterator() }
     func viewDataLoad(_ request: ViewDataLoadRequest) async {}
 }
 
 private struct ResultProducer<Failure: Error>: ViewDataProducer {
     let stream: AsyncStream<Result<Int, Failure>>
-    var availability: ViewDataAvailability<Int> { .unavailable }
+    typealias Value = Int
     func viewDataUpdates() -> AsyncStream<Result<Int, Failure>> { stream }
     func viewDataLoad(_ request: ViewDataLoadRequest) async {}
 }
 
 private struct FilteredProducer: ViewDataProducer {
     let stream: AsyncStream<Int>
-    var availability: ViewDataAvailability<Int> { .unavailable }
     func viewDataUpdates() -> AsyncStream<Int> { stream }
-    func viewDataReceive(_ element: Int, into sink: ViewDataSink<Int>) {
-        guard element >= 0 else { return }
-        sink.replace(value: .available(element), error: Offline())
+    func viewDataChange(for element: Int) -> ViewDataChange<Int>? {
+        guard element >= 0 else { return nil }
+        return .snapshot(value: .available(element), error: Offline())
     }
     func viewDataLoad(_ request: ViewDataLoadRequest) async {}
 }
@@ -674,8 +679,8 @@ private final class SnapshotProducer: ViewDataProducer {
         return cache
     }
     func viewDataUpdates() -> AsyncStream<Snapshot> { updates.stream }
-    func viewDataReceive(_ element: Snapshot, into sink: ViewDataSink<Int?>) {
-        sink.replace(value: element.value, error: element.error)
+    func viewDataChange(for element: Snapshot) -> ViewDataChange<Int?>? {
+        .snapshot(value: element.value, error: element.error)
     }
     func viewDataLoad(_ request: ViewDataLoadRequest) async {
         requests.append(request)
@@ -710,21 +715,17 @@ private final class CompoundLoadProducer: ViewDataProducer {
 
     let updates = AsyncStream<Update>.makeStream()
     let events = LoadEvents()
-    var didReceiveFailure: (() -> Void)?
-    private(set) var lastSink: ViewDataSink<Int>?
+    var onMappingFailure: (() -> Void)?
 
-    var availability: ViewDataAvailability<Int> { .unavailable }
     func viewDataUpdates() -> AsyncStream<Update> { updates.stream }
 
-    func viewDataReceive(_ element: Update, into sink: ViewDataSink<Int>) {
+    func viewDataChange(for element: Update) -> ViewDataChange<Int>? {
         switch element {
         case .value(let value):
-            sink.set(value)
+            return .set(value)
         case .failedRefresh(let value, let error):
-            sink.replace(value: .available(value), error: error)
-            lastSink = sink
-            didReceiveFailure?()
-            events.record(.finished(0))
+            onMappingFailure?()
+            return .snapshot(value: .available(value), error: error)
         }
     }
 
@@ -775,10 +776,10 @@ extension LoadProducer: ViewDataProducer where Value: Equatable {
         return stream
     }
 
-    func viewDataReceive(_ element: NativeUpdate<Value>, into sink: ViewDataSink<Value>) {
+    func viewDataChange(for element: NativeUpdate<Value>) -> ViewDataChange<Value>? {
         switch element {
-        case .outcome(let result): sink.receive(result)
-        case .invalidate: sink.reset()
+        case .outcome(let result): ViewDataChange(result)
+        case .invalidate: .reset
         }
     }
 

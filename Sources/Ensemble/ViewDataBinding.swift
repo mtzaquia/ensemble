@@ -92,7 +92,7 @@ final class ViewDataBinding<Value> {
         id: @escaping @MainActor (Owner) -> ID,
         stream: @escaping @MainActor (Owner) -> Source,
         refresh: ViewDataRefresh<Owner>,
-        receive: @escaping @MainActor (Owner, Source.Element, ViewDataSink<Value>) -> Void
+        map: @escaping @MainActor (Owner, Source.Element) -> ViewDataChange<Value>?
     ) {
         let reloadBehavior: ReloadBehavior
         switch refresh {
@@ -104,9 +104,9 @@ final class ViewDataBinding<Value> {
                 return { try await action(owner, reason) }
             }
         }
-        let connect = Self.subscription(make: { [weak owner] in owner.map(stream) }) { [weak owner] element, sink in
-            guard let owner else { return }
-            receive(owner, element, sink)
+        let connect = Self.subscription(make: { [weak owner] in owner.map(stream) }) { [weak owner] element in
+            guard let owner else { return nil }
+            return map(owner, element)
         }
         self.init(destination: destination, owner: owner, declaration: declaration, id: id,
                   reloadBehavior: reloadBehavior, makeConnection: connect)
@@ -125,11 +125,9 @@ final class ViewDataBinding<Value> {
             LoadableSource(
                 subscribe: { binding, connection in
                     guard binding.accepts(connection) else { return }
-                    binding.consume(source.viewDataUpdates(), on: connection) { element, sink in
-                        guard let owner else { return }
-                        withExtendedLifetime(owner) {
-                            source.viewDataReceive(element, into: sink)
-                        }
+                    binding.consume(source.viewDataUpdates(), on: connection) { element in
+                        guard let owner else { return nil }
+                        return withExtendedLifetime(owner) { source.viewDataChange(for: element) }
                     }
                 },
                 load: { request in await source.viewDataLoad(request) }
@@ -381,12 +379,12 @@ final class ViewDataBinding<Value> {
 
     private static func subscription<Source: AsyncSequence>(
         make: @escaping @MainActor () -> Source?,
-        receive: @escaping @MainActor (Source.Element, ViewDataSink<Value>) -> Void
+        map: @escaping @MainActor (Source.Element) -> ViewDataChange<Value>?
     ) -> Connect {
         { binding, connection in
             guard let source = make() else { return false }
             guard binding.accepts(connection) else { return true }
-            binding.consume(source, on: connection, receive: receive)
+            binding.consume(source, on: connection, map: map)
             return true
         }
     }
@@ -394,29 +392,11 @@ final class ViewDataBinding<Value> {
     private func consume<Source: AsyncSequence>(
         _ source: Source,
         on connection: Connection,
-        receive: @escaping @MainActor (Source.Element, ViewDataSink<Value>) -> Void
+        map: @escaping @MainActor (Source.Element) -> ViewDataChange<Value>?
     ) {
         let subscription = SourceSubscription(iterator: source.makeAsyncIterator())
         // Creating an iterator runs source code and can change the selected identity.
         guard accepts(connection) else { return }
-        let sink = ViewDataSink<Value> { [weak self] change in
-            guard let self, self.accepts(connection), let destination = self.destination else { return }
-            connection.canJoinInitialSubscription = false
-            switch change {
-            case .result(.success(let value)), .snapshot(.available(let value), nil):
-                ensembleLog.ensembleDebug(.bindingReceivedValue(source: self.logSource, generation: connection.generation))
-                destination.set(value)
-            case .result(.failure(let error)):
-                ensembleLog.ensembleDebug(.bindingReceivedFailure(source: self.logSource, generation: connection.generation, error: error))
-                destination.fail(error)
-            case .snapshot(let value, let error?):
-                ensembleLog.ensembleDebug(.bindingReceivedFailure(source: self.logSource, generation: connection.generation, error: error))
-                destination.replace(value: value, error: error)
-            case .reset, .snapshot(.unavailable, nil):
-                ensembleLog.ensembleDebug(.bindingReceivedReset(source: self.logSource, generation: connection.generation))
-                destination.reset()
-            }
-        }
         connection.subscription = Task { [weak self] in
             defer {
                 if let self, self.accepts(connection) {
@@ -431,16 +411,35 @@ final class ViewDataBinding<Value> {
             }
             do {
                 try await subscription.consume { element in
-                    guard self?.accepts(connection) == true else { return false }
-                    receive(element, sink)
+                    guard let self, self.accepts(connection) else { return false }
+                    if let change = map(element) { self.apply(change, on: connection) }
                     return true
                 }
             } catch is CancellationError {
                 // Producer cancellation settles loading without disabling the retry action.
             } catch {
-                guard !Task.isCancelled else { return }
-                sink.fail(error)
+                self?.apply(.fail(error), on: connection)
             }
+        }
+    }
+
+    private func apply(_ change: ViewDataChange<Value>, on connection: Connection) {
+        // Mapping can synchronously change the identity or cancel the subscription.
+        guard !Task.isCancelled, accepts(connection), let destination else { return }
+        connection.canJoinInitialSubscription = false
+        switch change {
+        case .set(let value), .snapshot(.available(let value), nil):
+            ensembleLog.ensembleDebug(.bindingReceivedValue(source: logSource, generation: connection.generation))
+            destination.set(value)
+        case .fail(let error):
+            ensembleLog.ensembleDebug(.bindingReceivedFailure(source: logSource, generation: connection.generation, error: error))
+            destination.fail(error)
+        case .snapshot(let value, let error?):
+            ensembleLog.ensembleDebug(.bindingReceivedFailure(source: logSource, generation: connection.generation, error: error))
+            destination.replace(value: value, error: error)
+        case .reset, .snapshot(.unavailable, nil):
+            ensembleLog.ensembleDebug(.bindingReceivedReset(source: logSource, generation: connection.generation))
+            destination.reset()
         }
     }
 

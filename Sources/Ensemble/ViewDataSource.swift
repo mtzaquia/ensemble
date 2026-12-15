@@ -51,7 +51,7 @@ public nonisolated enum ViewDataRefresh<Owner: AnyObject> {
 /// ```
 ///
 /// Each value becomes a success. Swift `Result` streams also map automatically.
-/// Supply `receive:` to adapt custom events. Use `producer:` for a ``ViewDataProducer``
+/// Supply `map:` to adapt custom events. Use `producer:` for a ``ViewDataProducer``
 /// that publishes ``ViewDataChange`` or manages its own cache and loading.
 ///
 /// Declare a `var` on a main-actor class. In an `@Observable` model, put `@ObservationIgnored`
@@ -90,7 +90,7 @@ public macro ViewDataSource<Owner: AnyObject, Source: AsyncSequence>(
 /// ```
 ///
 /// A failure retains the last success. A later success recovers the same subscription.
-/// Supply `receive:` to override the default mapping. An optional `id:` key path to an
+/// Supply `map:` to override the default mapping. An optional `id:` key path to an
 /// `Equatable` value selects the subscription. A change keeps the last success without
 /// reapplying the seed or invoking `refresh:`.
 @attached(accessor, names: named(get))
@@ -100,7 +100,7 @@ public macro ViewDataSource<Owner: AnyObject, Value, Source: AsyncSequence, Sour
     initial: (@MainActor (Owner) -> ViewDataAvailability<Value>)? = nil,
     stream: @escaping @MainActor (Owner) -> Source,
     refresh: ViewDataRefresh<Owner>,
-    receive: (@MainActor (Owner, Source.Element, ViewDataSink<Value>) -> Void)? = nil
+    map: (@MainActor (Owner, Source.Element) -> ViewDataChange<Value>?)? = nil
 ) = #externalMacro(module: "EnsembleMacros", type: "ViewDataSourceMacro")
 where Source.Element == Result<Value, SourceError>
 
@@ -110,21 +110,21 @@ where Source.Element == Result<Value, SourceError>
 /// @ViewDataSource(
 ///     stream: { (model: Self) in model.repository.batches() },
 ///     refresh: .disabled,
-///     receive: { _, entries, sink in sink.set(entries.count) }
+///     map: { _, entries in .set(entries.count) }
 /// )
 /// var count: ViewData<Int>
 /// ```
 ///
-/// The adapter runs synchronously on the main actor. Its ``ViewDataSink`` accepts
-/// changes only while the subscription is current. If the adapter only fails or resets,
-/// annotate the sink with its destination type.
+/// The mapping runs synchronously on the main actor. Return a ``ViewDataChange`` or
+/// `nil` to skip the element. If the mapping only fails or resets, specify the closure's
+/// return type, for example `ViewDataChange<Int>?`.
 ///
 /// - Parameters:
 ///   - id: A key-path literal to an observable `Equatable` identity. Omit for a fixed source.
 ///   - initial: A synchronous seed, evaluated once on first read.
 ///   - stream: Creates a fresh subscription for the current identity.
 ///   - refresh: A ``ViewDataRefresh`` policy for connection, reload and retry.
-///   - receive: Applies each element using the model and the current subscription's sink.
+///   - map: Returns one change for each element or `nil` to skip it.
 @attached(accessor, names: named(get))
 @attached(peer, names: prefixed(_))
 public macro ViewDataSource<Owner: AnyObject, Value, Source: AsyncSequence>(
@@ -132,7 +132,7 @@ public macro ViewDataSource<Owner: AnyObject, Value, Source: AsyncSequence>(
     initial: (@MainActor (Owner) -> ViewDataAvailability<Value>)? = nil,
     stream: @escaping @MainActor (Owner) -> Source,
     refresh: ViewDataRefresh<Owner>,
-    receive: @escaping @MainActor (Owner, Source.Element, ViewDataSink<Value>) -> Void
+    map: @escaping @MainActor (Owner, Source.Element) -> ViewDataChange<Value>?
 ) = #externalMacro(module: "EnsembleMacros", type: "ViewDataSourceMacro")
 
 /// Declares a ``ViewDataProducer`` that owns its cache, stream and loading policy.

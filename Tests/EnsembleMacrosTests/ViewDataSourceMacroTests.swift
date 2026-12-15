@@ -28,7 +28,7 @@ import Testing
 
 @Suite("Source macro expansion")
 struct ViewDataSourceMacroTests {
-    @Test("Generates stable get-only source state with a default element adapter", arguments: ["", ", receive: nil"], [false, true])
+    @Test("Generates stable get-only source state with a default element adapter", arguments: ["", ", map: nil"], [false, true])
     func propertyExpansion(_ adapter: String, _ keyed: Bool) {
         assertMacroExpansion(
             """
@@ -55,8 +55,8 @@ struct ViewDataSourceMacroTests {
                                 model.values()
                             },
                             refresh: .resubscribe,
-                            receive: { _, element, sink in
-                                sink._receive(element)
+                            map: { _, element in
+                                ViewData<Int>._map(element)
                             }
                         )
                         _value = __macro_local_4datafMu_
@@ -81,7 +81,7 @@ struct ViewDataSourceMacroTests {
                     \(keyed ? "id: \\.filterID,\n        " : "")initial: { (model: Self) in model.initial() },
                     stream: { model in model.values() },
                     refresh: .perform { (model: Self, _: ViewDataReloadReason) in try await model.reload() },
-                    receive: { (model: Self, result, sink) in model.receive(result, sink: sink) }
+                    map: { (model: Self, result) in model.change(for: result) }
                 )
                 var value: ViewData<Int>
             }
@@ -108,8 +108,8 @@ struct ViewDataSourceMacroTests {
                             refresh: .perform { (model: Model, _: ViewDataReloadReason) in
                                 try await model.reload()
                             },
-                            receive: { (model: Model, result, sink) in
-                                model.receive(result, sink: sink)
+                            map: { (model: Model, result) in
+                                model.change(for: result)
                             }
                         )
                         _value = __macro_local_4datafMu_
@@ -165,9 +165,9 @@ struct ViewDataSourceMacroTests {
         )
     }
 
-    @Test("Rejects a separate seed or receiver for a producer", arguments: [
+    @Test("Rejects a separate seed or mapping for a producer", arguments: [
         ("initial", "seeds from the producer's availability"),
-        ("receive", "maps elements in the producer's viewDataReceive(_:into:)"),
+        ("map", "maps elements in the producer's viewDataChange(for:)"),
     ])
     func rejectsProducerOverride(label: String, message: String) {
         assertMacroExpansion(
@@ -200,7 +200,7 @@ struct ViewDataSourceMacroTests {
         "stream: { (model: Model) in model.values { self.reload() } }",
         "stream: { (model: Model) in super.values() }",
         "stream: { (model: Model) in model.values() }, refresh: .perform { model, _ in self.reload() }",
-        "stream: { (model: Model) in model.values() }, refresh: .disabled, receive: { _, value, sink in self.apply(value) }",
+        "stream: { (model: Model) in model.values() }, refresh: .disabled, map: { _, value in self.apply(value) }",
         "initial: { (model: Model) in self.initial() }, stream: { model in model.values() }",
     ])
     func instanceCapture(_ arguments: String) {

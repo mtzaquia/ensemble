@@ -392,12 +392,12 @@ struct ViewDataTests {
         let (stream, continuation) =
             AsyncStream<TestUpdate>.makeStream()
 
-        let dataFixture = SourceFixture<Int, _>(make: { stream }) { _, update, sink in
+        let dataFixture = SourceFixture<Int, _>(make: { stream }) { _, update in
             switch update {
             case .result(let result):
-                sink.receive(result)
+                ViewDataChange(result)
             case .reset:
-                sink.reset()
+                .reset
             }
         }
         defer { withExtendedLifetime(dataFixture) {} }
@@ -420,38 +420,28 @@ struct ViewDataTests {
         continuation.finish()
     }
 
-    @Test("A retained sink ignores updates after its factory input changes")
-    func staleSink() async throws {
-        let (firstStream, firstContinuation) = AsyncStream<TestUpdate>.makeStream()
-        let (secondStream, secondContinuation) =
-            AsyncStream<TestUpdate>.makeStream()
-        var retainedSink: ViewDataSink<Int>?
-
-        let dataFixture = SourceFixture<Int, _>(make: { firstStream }) { _, update, sink in
-            retainedSink = sink
-            if case .result(let result) = update {
-                sink.receive(result)
+    @Test("Changing identity during mapping discards the pending change")
+    func identityChangeDuringMapping() async throws {
+        let first = AsyncStream<Int>.makeStream()
+        let second = AsyncStream<Int>.makeStream()
+        var replaced = false
+        let fixture = SourceFixture<Int, _>(.available(7), make: { first.stream }) { model, value in
+            if value == 99 {
+                model.factory = {
+                    replaced = true
+                    return second.stream
+                }
             }
+            return .set(value)
         }
-        defer { withExtendedLifetime(dataFixture) {} }
-        let data = dataFixture.data
+        defer { withExtendedLifetime(fixture) {} }
+        let data = fixture.data
         data.connect()
-        #expect(await eventually { data.binding?.isConnected == true })
-        firstContinuation.yield(.result(.success(41)))
-        #expect(await eventually { retainedSink != nil && data.latestValue == .available(41) })
-
-        let sink = try #require(retainedSink)
-        dataFixture.factory = { secondStream }
-        secondContinuation.yield(.result(.success(42)))
-        #expect(await eventually { data.isSuccessful && data.latestValue == .available(42) })
-
-        sink.receive(Result<Int, TestError>.success(99))
-        sink.reset()
-        #expect(data.isSuccessful)
-        #expect(data.latestValue == .available(42))
-
-        firstContinuation.finish()
-        secondContinuation.finish()
+        first.continuation.yield(99)
+        try #require(await eventually { replaced })
+        #expect(data.latestValue == .available(7))
+        second.continuation.yield(42)
+        #expect(await eventually { data.latestValue == .available(42) })
     }
 
     @Test("An already-cancelled load leaves an active source and its presentation untouched")
@@ -900,19 +890,15 @@ struct ViewDataTests {
         #expect(data.binding?.isConnected == false)
     }
 
-    @Test("Cold cancellation invalidates retained sinks and keeps identity tracking")
+    @Test("Cold cancellation stops delivery and keeps identity tracking")
     func cancelledConnectionStaysObsolete() async throws {
         var producers: [AsyncStream<Int>.Continuation] = []
-        var sinks: [ViewDataSink<Int>] = []
         let make: @MainActor () -> AsyncStream<Int> = {
             let (stream, continuation) = AsyncStream<Int>.makeStream()
             producers.append(continuation)
             return stream
         }
-        let fixture = SourceFixture<Int, _>(make: make) { _, value, sink in
-            sinks.append(sink)
-            sink.receive(Result<Int, TestError>.success(value))
-        }
+        let fixture = SourceFixture<Int, _>(make: make) { _, value in .set(value) }
         defer { withExtendedLifetime(fixture) {} }
         let data = fixture.data
         data.connect()
@@ -923,11 +909,12 @@ struct ViewDataTests {
         #expect(await eventually { producers.count == 2 })
         producers[1].yield(2)
         #expect(await eventually { data.latestValue == .available(2) })
-        let cancelledSink = try #require(sinks.last)
         reload.cancel()
         await reload.value
-        cancelledSink.reset()
-        cancelledSink.receive(Result<Int, TestError>.success(99))
+        guard case .terminated = producers[1].yield(99) else {
+            Issue.record("Expected the cancelled subscription to terminate")
+            return
+        }
         #expect(data.latestValue == .available(2))
         fixture.factory = make
         #expect(await eventually { producers.count == 3 })
@@ -974,17 +961,16 @@ struct ViewDataTests {
         #expect(data.latestValue == .available(42))
     }
 
-    @Test("Rebinding disables old sinks and retries while keeping the same model-owned state")
+    @Test("Rebinding disables old subscriptions and retries while keeping the same model-owned state")
     func rebindingConnection() async throws {
         let (oldSource, oldProducer) = AsyncStream<TestUpdate>.makeStream()
-        var oldSink: ViewDataSink<Int>?
         var oldConnections = 0
         let dataFixture = SourceFixture<Int, _>(make: {
             oldConnections += 1
             return oldSource
-        }) { _, update, sink in
-            oldSink = sink
-            if case .result(let result) = update { sink.receive(result) }
+        }) { _, update in
+            guard case .result(let result) = update else { return nil }
+            return ViewDataChange(result)
         }
         defer { withExtendedLifetime(dataFixture) {} }
         let data = dataFixture.data
@@ -993,7 +979,6 @@ struct ViewDataTests {
         oldProducer.yield(.result(.success(1)))
         #expect(await eventually { data.latestValue == .available(1) })
         let retry = try #require(data.retryAction)
-        let sink = try #require(oldSink)
         var newProducers: [AsyncStream<TestUpdate>.Continuation] = []
         dataFixture.factory = {
             let (stream, continuation) = AsyncStream<TestUpdate>.makeStream()
@@ -1008,8 +993,6 @@ struct ViewDataTests {
             return false
         })
         retry()
-        sink.receive(Result<Int, TestError>.success(99))
-        sink.reset()
         #expect(oldConnections == 1)
         #expect(data.latestValue == .available(1))
         newProducers[0].yield(.result(.success(2)))

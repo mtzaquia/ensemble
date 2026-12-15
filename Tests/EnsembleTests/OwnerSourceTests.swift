@@ -82,11 +82,12 @@ struct OwnerSourceTests {
         model.observedData = data
         #expect(await eventually { model.source.connections == 1 })
         model.source.emit(.success(23))
-        #expect(await eventually { model.valuesAfterReceive == [.available(23)] })
+        #expect(await eventually { model.valuesDuringMapping == [.available(7)] })
+        #expect(data.latestValue == .available(23))
         #expect(model.seedReads == 1)
     }
 
-    @Test("Owner-aware adapters apply updates before model-side reads and stop after owner release")
+    @Test("Owner-aware mappings see the previous value and stop after owner release")
     func ownerAdapter() async throws {
         var model: OwnerSeedModel? = OwnerSeedModel()
         weak let weakModel = model
@@ -96,13 +97,12 @@ struct OwnerSourceTests {
         #expect(await eventually { source.connections == 1 })
         model!.observedData = data
         source.emit(.success(21))
-        #expect(await eventually { model?.valuesAfterReceive == [.available(21)] })
+        #expect(await eventually { model?.valuesDuringMapping == [.available(7)] })
         #expect(data.latestValue == .available(21))
-        let obsoleteSink = model!.lastSink
         let replacement = OwnerSeedSource()
         model!.source = replacement
         try #require(await eventually { replacement.connections == 1 })
-        obsoleteSink?.reset()
+        source.emit(.success(98))
         #expect(data.latestValue == .available(21))
         replacement.emit(.success(100))
         #expect(await eventually { data.latestValue == .available(100) })
@@ -129,8 +129,7 @@ private final class OwnerSeedModel {
     var sourceID: ObjectIdentifier { ObjectIdentifier(source) }
     var source = OwnerSeedSource()
     var seedReads = 0
-    var valuesAfterReceive: [ViewDataAvailability<Int>] = []
-    var lastSink: ViewDataSink<Int>?
+    var valuesDuringMapping: [ViewDataAvailability<Int>] = []
     weak var observedData: ViewData<Int>?
 
     @ViewDataSource(
@@ -147,7 +146,7 @@ private final class OwnerSeedModel {
         initial: { _ in .available(7) },
         stream: { (model: Self) in model.source.values() },
         refresh: .perform { model, _ in model.source.refresh() },
-        receive: { (model: Self, result, sink) in model.receive(result, sink: sink) }
+        map: { (model: Self, result) in model.change(for: result) }
     )
     @ObservationIgnored
     var adapted: ViewData<Int>
@@ -157,7 +156,7 @@ private final class OwnerSeedModel {
         initial: { (model: Self) in model.initial() },
         stream: { model in model.source.values().map(OwnerSeedUpdate.result) },
         refresh: .perform { model, _ in model.source.refresh() },
-        receive: { model, update, sink in model.receive(update.result, sink: sink) }
+        map: { model, update in model.change(for: update.result) }
     )
     @ObservationIgnored
     var custom: ViewData<Int>
@@ -167,10 +166,9 @@ private final class OwnerSeedModel {
         return .available(7)
     }
 
-    func receive(_ result: Result<Int, Never>, sink: ViewDataSink<Int>) {
-        sink.receive(result)
-        valuesAfterReceive.append(observedData?.latestValue ?? .unavailable)
-        lastSink = sink
+    func change(for result: Result<Int, Never>) -> ViewDataChange<Int>? {
+        valuesDuringMapping.append(observedData?.latestValue ?? .unavailable)
+        return ViewDataChange(result)
     }
 }
 

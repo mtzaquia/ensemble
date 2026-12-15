@@ -63,7 +63,7 @@ struct SourceTests {
         #expect(data.phase.kind == .failure)
     }
 
-    @Test("A typed sink can reset a value without supplying a replacement")
+    @Test("A typed mapping can reset a value without supplying a replacement")
     func invalidation() async {
         let model = Feed()
         defer { withExtendedLifetime(model) {} }
@@ -120,6 +120,18 @@ struct SourceTests {
         #expect(model.resultsStore.requests.isEmpty)
         await model.asProducer.reload()
         #expect(model.resultsStore.requests == [.reload(.automatic)])
+    }
+
+    @Test("A producer can omit its cache and filter native updates")
+    func uncachedProducer() {
+        let store = EventStore()
+        #expect(store.availability == .unavailable)
+        #expect(store.viewDataChange(for: nil) == nil)
+        guard case .set(7) = store.viewDataChange(for: "7"),
+              case .fail(FetchError.offline) = store.viewDataChange(for: "offline") else {
+            Issue.record("Expected one change per accepted event")
+            return
+        }
     }
 
     @Test("A producer rechecks a dormant cache and receives distinct load requests")
@@ -182,14 +194,14 @@ private final class Feed {
     @ViewDataSource(id: \Self.selection, stream: { _ in once(Int?.none) }, refresh: .resubscribe)
     @ObservationIgnored var optional: ViewData<Int?>
 
-    @ViewDataSource(stream: { (model: Self) in model.results() }, refresh: .resubscribe, receive: nil)
+    @ViewDataSource(stream: { (model: Self) in model.results() }, refresh: .resubscribe, map: nil)
     @ObservationIgnored var result: ViewData<Int>
 
     @ViewDataSource(
         id: nil,
         stream: { (_: Self) in once(()) },
         refresh: .resubscribe,
-        receive: { (_, _, sink: ViewDataSink<[Int]>) in sink.reset() }
+        map: { _, _ -> ViewDataChange<[Int]>? in .reset }
     )
     @ObservationIgnored var invalidated: ViewData<[Int]>
 
@@ -198,7 +210,7 @@ private final class Feed {
         initial: { _ in .available(7) },
         stream: { _ in once((score: 13, error: FetchError.offline)) },
         refresh: .resubscribe,
-        receive: { _, update, sink in sink.replace(value: .available(update.score), error: update.error) }
+        map: { _, update in .snapshot(value: .available(update.score), error: update.error) }
     )
     @ObservationIgnored var snapshot: ViewData<Int>
 
@@ -208,10 +220,10 @@ private final class Feed {
     @ViewDataSource(
         stream: { (model: Self) in model.results() },
         refresh: .resubscribe,
-        receive: { _, result, sink in
+        map: { _, result in
             switch result {
-            case .success(let value): sink.set(String(value))
-            case .failure(let error): sink.fail(error)
+            case .success(let value): .set(String(value))
+            case .failure(let error): .fail(error)
             }
         }
     )
@@ -220,7 +232,7 @@ private final class Feed {
     @ViewDataSource(
         id: \Self.selection, stream: { $0.values() },
         refresh: .resubscribe,
-        receive: { _, values, sink in sink.receive(.success(values.count)) }
+        map: { _, values in .set(values.count) }
     )
     @ObservationIgnored var count: ViewData<Int>
 
@@ -246,7 +258,7 @@ private final class Store: ViewDataProducer {
     func viewDataLoad(_ request: ViewDataLoadRequest) async { requests.append(request) }
 }
 
-// These conformances must compile without a custom receiver. The sequence also uses
+// These conformances must compile without a custom mapping. The sequence also uses
 // the public default for viewDataUpdates().
 private nonisolated final class ResultStore: ViewDataProducer, AsyncSequence {
     typealias Element = Result<Int, FetchError>
@@ -259,7 +271,18 @@ private nonisolated final class ResultStore: ViewDataProducer, AsyncSequence {
 }
 
 private struct SnapshotStore: ViewDataProducer {
-    var availability: ViewDataAvailability<Int> { .unavailable }
+    typealias Value = Int
     func viewDataUpdates() -> AsyncStream<ViewDataChange<Int>> { once(.reset) }
     func viewDataLoad(_ request: ViewDataLoadRequest) async {}
+}
+
+private struct EventStore: ViewDataProducer {
+    func viewDataUpdates() -> AsyncStream<String?> { once("7") }
+    func viewDataLoad(_ request: ViewDataLoadRequest) async {}
+
+    func viewDataChange(for event: String?) -> ViewDataChange<Int>? {
+        guard let event else { return nil }
+        guard let value = Int(event) else { return .fail(FetchError.offline) }
+        return .set(value)
+    }
 }

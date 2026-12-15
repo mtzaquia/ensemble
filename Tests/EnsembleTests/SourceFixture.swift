@@ -30,7 +30,7 @@ final class SourceFixture<Value, Source: AsyncSequence> {
     private var makeSource: @MainActor () -> Source
     private let inputs = SourceFixtureInputs()
     private let refreshAction: (@MainActor () async throws -> Void)?
-    private let adapter: @MainActor (SourceFixture<Value, Source>, Source.Element, ViewDataSink<Value>) -> Void
+    private let adapter: @MainActor (SourceFixture<Value, Source>, Source.Element) -> ViewDataChange<Value>?
 
     var sourceID: Int { inputs.revision }
 
@@ -47,7 +47,7 @@ final class SourceFixture<Value, Source: AsyncSequence> {
         initial: { (model: Self) in model.initial },
         stream: { model in model.factory() },
         refresh: .resubscribe,
-        receive: { model, element, sink in model.adapter(model, element, sink) }
+        map: { model, element in model.adapter(model, element) }
     )
     private var cold: ViewData<Value>
 
@@ -56,7 +56,7 @@ final class SourceFixture<Value, Source: AsyncSequence> {
         initial: { (model: Self) in model.initial },
         stream: { model in model.factory() },
         refresh: .perform { model, _ in try await model.refreshAction?() },
-        receive: { model, element, sink in model.adapter(model, element, sink) }
+        map: { model, element in model.adapter(model, element) }
     )
     private var hot: ViewData<Value>
 
@@ -65,7 +65,7 @@ final class SourceFixture<Value, Source: AsyncSequence> {
         initial: { (model: Self) in model.initial },
         stream: { model in model.factory() },
         refresh: .disabled,
-        receive: { model, element, sink in model.adapter(model, element, sink) }
+        map: { model, element in model.adapter(model, element) }
     )
     var passive: ViewData<Value>
 
@@ -77,11 +77,11 @@ final class SourceFixture<Value, Source: AsyncSequence> {
         _ initial: ViewDataAvailability<Value> = .unavailable,
         make: @escaping @MainActor () -> Source,
         refresh: (@MainActor () async throws -> Void)? = nil,
-        receive: (@MainActor (SourceFixture<Value, Source>, Source.Element, ViewDataSink<Value>) -> Void)? = nil
+        map: (@MainActor (SourceFixture<Value, Source>, Source.Element) -> ViewDataChange<Value>?)? = nil
     ) where Source.Element == Result<Value, Failure> {
         self.init(
             initial, make: make, refresh: refresh,
-            receive: receive ?? { _, result, sink in sink.receive(result) }
+            map: map ?? { _, result in ViewDataChange(result) }
         )
     }
 
@@ -89,12 +89,12 @@ final class SourceFixture<Value, Source: AsyncSequence> {
         _ initial: ViewDataAvailability<Value> = .unavailable,
         make: @escaping @MainActor () -> Source,
         refresh: (@MainActor () async throws -> Void)? = nil,
-        receive: @escaping @MainActor (SourceFixture<Value, Source>, Source.Element, ViewDataSink<Value>) -> Void
+        map: @escaping @MainActor (SourceFixture<Value, Source>, Source.Element) -> ViewDataChange<Value>?
     ) {
         self.initial = initial
         self.makeSource = make
         self.refreshAction = refresh
-        self.adapter = receive
+        self.adapter = map
     }
 }
 

@@ -48,7 +48,7 @@ struct ConnectionIdentityTests {
         }
     }
 
-    @Test("Equal optional identities preserve sinks and retry across phase and payload changes")
+    @Test("Equal optional identities preserve subscriptions and retry across phase and payload changes")
     func presentationIdentity() async throws {
         let model = PresentationIdentityModel()
         defer { withExtendedLifetime(model) {} }
@@ -58,45 +58,47 @@ struct ConnectionIdentityTests {
         #expect(model.source.ids == [nil])
         model.source.producers[0].yield(.success(41))
         try #require(await eventually { data.latestValue == .available(41) })
-        let firstSink = try #require(model.lastSink)
         let firstRetry = try #require(data.retryAction)
 
         model.hero.beginLoading()
-        firstSink.receive(Result<Int, IdentityFailure>.success(42))
-        #expect(data.latestValue == .available(42))
+        model.source.producers[0].yield(.success(42))
+        try #require(await eventually { data.latestValue == .available(42) })
         firstRetry()
         try #require(await eventually { model.source.refreshes == 1 })
         model.hero.fail(IdentityFailure.offline)
-        firstSink.receive(Result<Int, IdentityFailure>.success(43))
+        model.source.producers[0].yield(.success(43))
+        try #require(await eventually { data.latestValue == .available(43) })
         for _ in 0..<10 { await Task.yield() }
         #expect(model.source.ids == [nil])
         #expect(data.latestValue == .available(43))
 
         model.hero.set(Wallet(id: 7, title: "First"))
-        firstSink.reset()
+        model.source.producers[0].yield(.success(999))
         firstRetry()
         #expect(data.latestValue == .available(43))
         try #require(await eventually { model.source.producers.count == 2 })
         #expect(model.source.ids == [nil, 7])
+        #expect(data.latestValue == .available(43))
         #expect(model.source.refreshes == 1)
         model.source.producers[1].yield(.success(44))
         try #require(await eventually { data.latestValue == .available(44) })
-        let secondSink = try #require(model.lastSink)
         let secondRetry = try #require(data.retryAction)
 
         model.hero.beginLoading()
         model.hero.set(Wallet(id: 7, title: "Renamed"))
-        secondSink.receive(Result<Int, IdentityFailure>.success(45))
+        model.source.producers[1].yield(.success(45))
+        try #require(await eventually { data.latestValue == .available(45) })
         secondRetry()
         try #require(await eventually { model.source.refreshes == 2 })
         #expect(model.source.ids == [nil, 7])
         #expect(data.latestValue == .available(45))
 
         model.hero.reset()
-        secondSink.reset()
+        model.source.producers[1].yield(.success(999))
         #expect(data.latestValue == .available(45))
         try #require(await eventually { model.source.producers.count == 3 })
         #expect(model.source.ids == [nil, 7, nil])
+        #expect(data.latestValue == .available(45))
         model.hero.beginLoading()
         for _ in 0..<10 { await Task.yield() }
         #expect(model.source.producers.count == 3)
@@ -181,10 +183,10 @@ struct ConnectionIdentityTests {
         try #require(await eventually { model.source.producers.count == 1 })
         model.source.producers[0].yield(.success(7))
         try #require(await eventually { data.latestValue == .available(7) })
-        let sink = try #require(model.lastSink)
         model.hero.beginLoading()
         model.hero.fail(IdentityFailure.offline)
-        sink.receive(Result<Int, IdentityFailure>.success(8))
+        model.source.producers[0].yield(.success(8))
+        try #require(await eventually { data.latestValue == .available(8) })
         for _ in 0..<10 { await Task.yield() }
         #expect(!returned)
         #expect(model.source.producers.count == 1)
@@ -274,16 +276,11 @@ private final class IdentitySource {
 private final class PresentationIdentityModel {
     let hero = ViewData<Wallet>()
     let source = IdentitySource()
-    var lastSink: ViewDataSink<Int>?
 
     @ViewDataSource(
         id: \.walletID,
         stream: { (model: Self) in model.source.values(for: model.walletID) },
-        refresh: .resubscribe,
-        receive: { model, result, sink in
-            model.lastSink = sink
-            sink.receive(result)
-        }
+        refresh: .resubscribe
     )
     var cold: ViewData<Int>
 
@@ -294,11 +291,7 @@ private final class PresentationIdentityModel {
     @ViewDataSource(
         id: \.walletID,
         stream: { (model: Self) in model.source.values(for: model.walletID) },
-        refresh: .perform { model, _ in model.source.refresh() },
-        receive: { model, result, sink in
-            model.lastSink = sink
-            sink.receive(result)
-        }
+        refresh: .perform { model, _ in model.source.refresh() }
     )
     var data: ViewData<Int>
 }

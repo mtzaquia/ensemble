@@ -22,7 +22,7 @@
 
 import os
 
-// A connection survives the end of iteration so its sinks and retry action still work.
+// A connection survives the end of iteration so its retry action still works.
 // Replacement cancels the subscription and all producer loads. Hot refreshes run in the caller.
 final class ViewDataConnection<Value> {
     let generation: UInt
@@ -83,7 +83,7 @@ final class ViewDataConnection<Value> {
         await withTaskCancellationHandler {
             await subscription.value
         } onCancel: {
-            // Revoke retained sinks immediately, even before the main actor resumes.
+            // Invalidate the connection immediately, even before the main actor resumes.
             validity.invalidate()
             subscription.cancel()
         }

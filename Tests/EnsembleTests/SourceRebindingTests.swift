@@ -26,7 +26,7 @@ import Testing
 
 @Suite("Observed source inputs")
 struct SourceRebindingTests {
-    @Test("Changing a factory input rebinds once and rejects old sinks immediately")
+    @Test("Changing a factory input rebinds once and rejects stale updates")
     func activeInputs() async throws {
         let model = RebindingModel()
         defer { withExtendedLifetime(model) {} }
@@ -35,11 +35,10 @@ struct SourceRebindingTests {
         #expect(await eventually { model.source.requests.count == 1 })
         model.source.requests[0].producer.yield(.success(41))
         #expect(await eventually { data.latestValue == .available(41) })
-        let oldSink = try #require(model.lastSink)
         let oldRetry = try #require(data.retryAction)
         model.query = 1
         model.query = 2
-        oldSink.reset()
+        model.source.requests[0].producer.yield(.success(999))
         oldRetry()
         #expect(data.latestValue == .available(41))
         try #require(await eventually { model.source.requests.count == 2 })
@@ -118,7 +117,7 @@ struct SourceRebindingTests {
         #expect(model.source.requests.map(\.query) == [0, 20, 21])
     }
 
-    @Test("Equal composite IDs renew conditional dependencies without replacing sinks")
+    @Test("Equal composite IDs renew conditional dependencies without resubscribing")
     func equalConditionalIdentity() async throws {
         let model = RebindingModel()
         defer { withExtendedLifetime(model) {} }
@@ -128,17 +127,16 @@ struct SourceRebindingTests {
         try #require(await eventually { model.source.requests.count == 1 })
         model.source.requests[0].producer.yield(.success(41))
         try #require(await eventually { data.latestValue == .available(41) })
-        let sink = try #require(model.lastSink)
         model.usesAlternate = true
-        sink.receive(Result<Int, Never>.success(42))
-        #expect(data.latestValue == .available(42))
+        model.source.requests[0].producer.yield(.success(42))
+        try #require(await eventually { data.latestValue == .available(42) })
         model.query = 99
         for _ in 0..<10 { await Task.yield() }
         #expect(model.source.requests.count == 1)
         model.alternateQuery = 7
-        sink.reset()
-        #expect(data.latestValue == .available(42))
+        model.source.requests[0].producer.yield(.success(999))
         try #require(await eventually { model.source.requests.count == 2 })
+        #expect(data.latestValue == .available(42))
         #expect(model.source.requests.map(\.query) == [0, 7])
     }
 
@@ -219,7 +217,6 @@ private final class RebindingModel {
     var usesAlternate = false
     var callbackInput = 0
     var source = RebindingSource()
-    @ObservationIgnored var lastSink: ViewDataSink<Int>?
     @ObservationIgnored var receivedValues: [Int] = []
 
     struct ConnectionID: Equatable {
@@ -237,11 +234,10 @@ private final class RebindingModel {
             _ = model.callbackInput
             model.source.refresh(for: model.selectedQuery)
         },
-        receive: { model, result, sink in
+        map: { model, result in
             _ = model.callbackInput
-            model.lastSink = sink
-            sink.receive(result)
             if case .success(let value) = result { model.receivedValues.append(value) }
+            return ViewDataChange(result)
         }
     )
     @ObservationIgnored

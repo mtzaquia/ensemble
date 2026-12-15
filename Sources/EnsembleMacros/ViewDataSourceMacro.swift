@@ -86,7 +86,7 @@ private final class OwnerParameterRewriter: SyntaxRewriter {
 
 /// Expands a source property into private storage and lazy source configuration.
 public struct ViewDataSourceMacro: AccessorMacro, PeerMacro {
-    private static let callbackLabels = ["initial", "stream", "refresh", "producer", "receive"]
+    private static let callbackLabels = ["initial", "stream", "refresh", "producer", "map"]
 
     private static func isViewData(_ type: TypeSyntax) -> Bool {
         if let identifier = type.as(IdentifierTypeSyntax.self) {
@@ -172,10 +172,10 @@ public struct ViewDataSourceMacro: AccessorMacro, PeerMacro {
                     message: SourceDiagnostic(message: "@ViewDataSource(producer:) seeds from the producer's availability")
                 )])
             }
-            if let receiver = arguments.first(where: { $0.label?.text == "receive" }) {
+            if let mapping = arguments.first(where: { $0.label?.text == "map" }) {
                 throw DiagnosticsError(diagnostics: [Diagnostic(
-                    node: Syntax(receiver),
-                    message: SourceDiagnostic(message: "@ViewDataSource(producer:) maps elements in the producer's viewDataReceive(_:into:)")
+                    node: Syntax(mapping),
+                    message: SourceDiagnostic(message: "@ViewDataSource(producer:) maps elements in the producer's viewDataChange(for:)")
                 )])
             }
         }
@@ -253,13 +253,13 @@ public struct ViewDataSourceMacro: AccessorMacro, PeerMacro {
         if let producer = args["producer"] {
             sourceArguments = "producer: \(producer)"
         } else if let stream = args["stream"], let refresh = args["refresh"] {
-            let receive = args["receive"].flatMap { $0 == "nil" ? nil : $0 }
-                ?? "{ _, element, sink in sink._receive(element) }"
+            let map = args["map"].flatMap { $0 == "nil" ? nil : $0 }
+                ?? "{ _, element in \(type)._map(element) }"
             sourceArguments = """
             initial: \(args["initial"] ?? "nil"),
             stream: \(stream),
             refresh: \(refresh),
-            receive: \(receive)
+            map: \(map)
             """
         } else {
             return []

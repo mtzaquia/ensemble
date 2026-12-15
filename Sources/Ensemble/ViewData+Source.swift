@@ -33,6 +33,14 @@ extension ViewData {
         isolated deinit { data.binding?.cancel() }
     }
 
+    /// Maps a plain stream element in a generated `@ViewDataSource` getter.
+    public static func _map(_ value: Value) -> ViewDataChange<Value> { .set(value) }
+
+    /// Maps a Swift result when its success type matches the destination.
+    public static func _map<Failure: Error>(_ result: Result<Value, Failure>) -> ViewDataChange<Value> {
+        ViewDataChange(result)
+    }
+
     /// Creates source storage on the first read of a generated macro property.
     ///
     /// Evaluates the synchronous seed and installs the weak-owner binding without starting work.
@@ -46,7 +54,7 @@ extension ViewData {
     ///   - initial: The successful availability to expose on first access; nil starts unavailable.
     ///   - stream: A prompt, untracked factory that builds the selected source.
     ///   - refresh: The stream's policy for connection, reload and retry.
-    ///   - receive: Translates an element using the owner and a connection-scoped sink.
+    ///   - map: Translates an element into a change or `nil` to skip it.
     public static func _source<Owner: AnyObject, ID: Equatable, Source: AsyncSequence>(
         owner: Owner,
         declaration: String,
@@ -54,12 +62,12 @@ extension ViewData {
         initial: (@MainActor (Owner) -> ViewDataAvailability<Value>)?,
         stream: @escaping @MainActor (Owner) -> Source,
         refresh: ViewDataRefresh<Owner>,
-        receive: @escaping @MainActor (Owner, Source.Element, ViewDataSink<Value>) -> Void
+        map: @escaping @MainActor (Owner, Source.Element) -> ViewDataChange<Value>?
     ) -> _Source {
         let data = ViewData(initial?(owner) ?? .unavailable)
         data.binding = ViewDataBinding(
             destination: data, owner: owner, declaration: declaration, id: id, stream: stream,
-            refresh: refresh, receive: receive
+            refresh: refresh, map: map
         )
         return _Source(data)
     }

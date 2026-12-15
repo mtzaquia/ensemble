@@ -39,7 +39,7 @@ struct SourceContextTests {
         try #require(await eventually { model.makeContexts == ["connect"] })
         SourceContext.$name.withValue("publisher") { model.producers[0].yield(.success(42)) }
         try #require(await eventually { data.latestValue == .available(42) })
-        #expect(model.receiveContexts == ["connect"])
+        #expect(model.mappingContexts == ["connect"])
 
         await SourceContext.$name.withValue("reload") { await data.reload() }
         #expect(model.refreshContexts == ["reload", "reload"])
@@ -61,7 +61,7 @@ struct SourceContextTests {
         #expect(model.makeContexts == ["connect", "mutation"])
         SourceContext.$name.withValue("publisher") { model.producers[1].yield(.success(43)) }
         try #require(await eventually { model.data.latestValue == .available(43) })
-        #expect(model.receiveContexts == ["mutation"])
+        #expect(model.mappingContexts == ["mutation"])
     }
 
     @Test("The testing guide's finite harness keeps reads passive and joins initial work")
@@ -97,7 +97,7 @@ private final class ContextModel {
     var selection = 0
     @ObservationIgnored var seedContext = ""
     @ObservationIgnored var makeContexts: [String] = []
-    @ObservationIgnored var receiveContexts: [String] = []
+    @ObservationIgnored var mappingContexts: [String] = []
     @ObservationIgnored var refreshContexts: [String] = []
     @ObservationIgnored var producers: [AsyncStream<Result<Int, Never>>.Continuation] = []
 
@@ -109,9 +109,9 @@ private final class ContextModel {
         },
         stream: { model in model.values() },
         refresh: .perform { model, _ in await model.refresh() },
-        receive: { model, result, sink in
-            model.receiveContexts.append(SourceContext.name)
-            sink.receive(result)
+        map: { model, result in
+            model.mappingContexts.append(SourceContext.name)
+            return ViewDataChange(result)
         }
     )
     @ObservationIgnored

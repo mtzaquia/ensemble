@@ -25,7 +25,7 @@ import Testing
 @testable import Ensemble
 
 @Suite("Adapted sources and async reload")
-struct ViewDataReceiveTests {
+struct ViewDataMappingTests {
     @Test("A plain stream stays dormant, accepts nil, and rebinds by identity")
     func plainValues() async throws {
         let model = StreamModel()
@@ -47,7 +47,7 @@ struct ViewDataReceiveTests {
         #expect(await eventually { data.latestValue == .available(42) })
     }
 
-    @Test("An explicit adapter applies a snapshot once, then accepts resets and results")
+    @Test("An explicit adapter applies a snapshot once, then accepts resets and values")
     func adaptedChanges() async throws {
         let model = StreamModel()
         defer { withExtendedLifetime(model) {} }
@@ -65,7 +65,7 @@ struct ViewDataReceiveTests {
         events.yield(.reset)
         try #require(await eventually { data.phase.kind == .empty })
         #expect(data.latestValue == .unavailable)
-        events.yield(.result(.success(9)))
+        events.yield(.set(9))
         #expect(await eventually { data.latestValue == .available(9) })
     }
 
@@ -120,67 +120,65 @@ struct ViewDataReceiveTests {
         #expect(data.latestValue == .available(7))
     }
 
-    @Test("Sink shortcuts publish one outcome and accept inferred results")
-    func sinkOutcomes() throws {
-        var changes: [ViewDataChange<Int?>] = []
-        let sink = ViewDataSink<Int?> { changes.append($0) }
-        sink.set(nil)
-        sink.fail(AdaptedFailure.offline)
-        sink.receive(.success(13))
-        sink.receive(.failure(AdaptedFailure.offline))
-        try #require(changes.count == 4)
-        guard case .result(.success(nil)) = changes[0],
-              case .result(.failure(AdaptedFailure.offline)) = changes[1],
-              case .result(.success(13)) = changes[2],
-              case .result(.failure(AdaptedFailure.offline)) = changes[3] else {
-            Issue.record("Expected two successes and two incremental failures in order")
-            return
+    @Test("Skipping an element differs from returning a successful nil")
+    func skipAndSetNil() async throws {
+        let (stream, events) = AsyncStream<Int>.makeStream()
+        var mapped = 0
+        let fixture = SourceFixture<Int?, _>(.available(7), make: { stream }) { _, value in
+            mapped += 1
+            return value < 0 ? nil : .set(nil)
         }
-    }
-
-    @Test("Adapters become obsolete when factory inputs change")
-    func adapterRebinding() async throws {
-        let source = AdaptedSource()
-        var oldSink: ViewDataSink<Int>?
-        let dataFixture = SourceFixture<Int, _>(.available(7), make: source.values, refresh: source.reload) { _, update, sink in
-            oldSink = sink
-            apply(update, sink)
-        }
-        defer { withExtendedLifetime(dataFixture) {} }
-        let data = dataFixture.data
+        defer { withExtendedLifetime(fixture) {} }
+        let data = fixture.passive
         data.connect()
-        #expect(await eventually { source.connections == 1 })
-        source.emit(.result(.success(10)))
-        #expect(await eventually { data.latestValue == .available(10) })
-        let sink = try #require(oldSink)
         let observation = AsyncContentObservation()
         observation.bind(to: .value(data))
-        sink.replace(value: .available(11), error: AdaptedFailure.offline)
-        #expect(data.phase.kind == .failure)
-        #expect(data.latestValue == .available(11))
-        #expect(observation.revision == 1)
-        let replacement = AdaptedSource()
-        dataFixture.factory = replacement.values
-        try #require(await eventually { replacement.connections == 1 })
-        let revision = observation.revision
-        sink.set(9)
-        sink.fail(AdaptedFailure.offline)
-        sink.reset()
-        sink.receive(Result<Int, AdaptedFailure>.success(999))
-        sink.replace(value: .unavailable, error: nil)
-        #expect(observation.revision == revision)
-        #expect(data.latestValue == .available(11))
-        replacement.emit(.reset)
-        #expect(await eventually { data.latestValue == .unavailable })
-        replacement.emit(.result(.success(20)))
-        #expect(await eventually { data.latestValue == .available(20) })
+        let baseline = observation.revision
+        events.yield(-1)
+        try #require(await eventually { mapped == 1 })
+        #expect(data.latestValue == .available(7))
+        #expect(observation.revision == baseline)
+        events.yield(0)
+        try #require(await eventually { data.latestValue == .available(nil) })
+        #expect(data.phase.kind == .success)
+        #expect(observation.revision == baseline + 1)
+    }
+
+    @Test("A skipped element leaves the initial subscription available to the first reload")
+    func skippedElementDuringStartup() async throws {
+        let (stream, events) = AsyncStream<Int>.makeStream()
+        var subscriptions = 0
+        var skipped = false
+        let fixture = SourceFixture<Int, _>(make: {
+            subscriptions += 1
+            return subscriptions == 1 ? stream : AsyncStream<Int> { $0.finish() }
+        }) { _, value in
+            guard value >= 0 else {
+                skipped = true
+                return nil
+            }
+            return .set(value)
+        }
+        defer { withExtendedLifetime(fixture) {} }
+        let data = fixture.data
+        data.connect()
+        events.yield(-1)
+        try #require(await eventually { skipped })
+        #expect(data.phase.kind == .loading)
+        Task { @MainActor in
+            events.yield(42)
+            events.finish()
+        }
+        await data.reload()
+        #expect(subscriptions == 1)
+        #expect(data.latestValue == .available(42))
     }
 
     @Test("Result adapters are optional and can override the default mapping")
     func resultAdapter() async {
         let (stream, producer) = AsyncStream<Result<Int, AdaptedFailure>>.makeStream()
-        let dataFixture = SourceFixture<Int, _>(make: { stream }, receive: { _, result, sink in
-            sink.receive(result.map { $0 * 2 })
+        let dataFixture = SourceFixture<Int, _>(make: { stream }, map: { _, result in
+            ViewDataChange(result.map { $0 * 2 })
         })
         defer { withExtendedLifetime(dataFixture) {} }
         let data = dataFixture.data
@@ -224,7 +222,7 @@ struct ViewDataReceiveTests {
         #expect(await eventually { data.latestValue == .available(1) })
     }
 
-    @Test("Async macro refresh waits for producer work and publishes through receive")
+    @Test("Async macro refresh waits for producer work and publishes through the stream")
     func asyncMacroRefresh() async {
         let source = AdaptedSource()
         let model = AdaptedModel(source: source)
@@ -323,7 +321,9 @@ struct ViewDataReceiveTests {
     @Test("Cancelling an awaited hot reload reaches the producer and settles loading")
     func cancelledHotRefresh() async {
         let source = AdaptedSource()
-        let dataFixture = SourceFixture<Int, _>(.available(7), make: source.values, refresh: source.reload, receive: { _, update, sink in apply(update, sink) })
+        let dataFixture = SourceFixture<Int, _>(.available(7), make: source.values, refresh: source.reload) { _, update in
+            change(for: update)
+        }
         defer { withExtendedLifetime(dataFixture) {} }
         let data = dataFixture.data
         data.connect()
@@ -355,13 +355,11 @@ struct ViewDataReceiveTests {
         #expect(data.phase.kind == .empty)
     }
 
-    @Test("A cancelled cold request rejects retained callbacks before the caller resumes")
+    @Test("A cancelled cold request rejects queued elements and retry before the caller resumes")
     func cancelledColdCallbacks() async throws {
         let source = AdaptedSource()
-        var lastSink: ViewDataSink<Int>?
-        let model = SourceFixture<Int, _>(make: source.values) { _, update, sink in
-            lastSink = sink
-            apply(update, sink)
+        let model = SourceFixture<Int, _>(make: source.values) { _, update in
+            change(for: update)
         }
         defer { withExtendedLifetime(model) {} }
         let data = model.data
@@ -370,11 +368,10 @@ struct ViewDataReceiveTests {
         try #require(await eventually { source.connections == 1 })
         source.emit(.result(.success(7)))
         try #require(await eventually { data.latestValue == .available(7) })
-        let sink = try #require(lastSink)
         let retry = try #require(data.retryAction)
 
         request.cancel()
-        sink.reset()
+        source.continuations[0].yield(.reset)
         retry()
         #expect(data.latestValue == .available(7))
         await request.value
@@ -385,7 +382,7 @@ struct ViewDataReceiveTests {
         let next = Task { await data.reload() }
         defer { next.cancel() }
         try #require(await eventually { source.connections == 2 })
-        sink.reset()
+        source.continuations[0].yield(.reset)
         retry()
         #expect(data.phase.kind == .loading)
         #expect(data.latestValue == .available(7))
@@ -400,9 +397,9 @@ struct ViewDataReceiveTests {
     func cancellationDuringNext() async throws {
         let source = SuspendedIterator()
         var deliveries = 0
-        let model = SourceFixture<Int, _>(.available(7), make: { source }) { _, result, sink in
+        let model = SourceFixture<Int, _>(.available(7), make: { source }) { _, result in
             deliveries += 1
-            sink.receive(result)
+            return ViewDataChange(result)
         }
         defer { withExtendedLifetime(model) {} }
         let data = model.data
@@ -481,7 +478,7 @@ private final class StreamModel {
     @ViewDataSource(
         stream: { (model: Self) in AsyncStream<ViewDataChange<Int>> { model.events = $0 } },
         refresh: .resubscribe,
-        receive: { _, change, sink in sink.apply(change) }
+        map: { _, change in change }
     )
     @ObservationIgnored var changes: ViewData<Int>
 
@@ -493,7 +490,7 @@ private final class StreamModel {
             }
         },
         refresh: .resubscribe,
-        receive: { _, values, sink in sink.set(values.count) }
+        map: { _, values in .set(values.count) }
     )
     @ObservationIgnored var count: ViewData<Int>
 
@@ -550,10 +547,10 @@ private enum AdaptedUpdate {
     case reset
 }
 
-private func apply(_ update: AdaptedUpdate, _ sink: ViewDataSink<Int>) {
+private func change(for update: AdaptedUpdate) -> ViewDataChange<Int>? {
     switch update {
-    case .result(let result): sink.receive(result)
-    case .reset: sink.reset()
+    case .result(let result): ViewDataChange(result)
+    case .reset: .reset
     }
 }
 
@@ -565,12 +562,7 @@ private final class AdaptedModel {
         initial: { _ in .available(7) },
         stream: { (model: Self) in model.source.values() },
         refresh: .perform { model, _ in await model.source.reload() },
-        receive: { _, update, sink in
-            switch update {
-            case .result(let result): sink.receive(result)
-            case .reset: sink.reset()
-            }
-        }
+        map: { _, update in change(for: update) }
     )
     @ObservationIgnored
     var data: ViewData<Int>
