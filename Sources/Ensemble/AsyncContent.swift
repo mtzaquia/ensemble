@@ -30,8 +30,7 @@ public enum AsyncContentSource: Hashable, Sendable {
     /// A previous successful value retained while the current phase is loading or failed.
     case retained
 
-    /// A fallback value supplied by ``AsyncContentLoadingPolicy/placeholder(_:)`` when no
-    /// successful value exists.
+    /// A caller-supplied placeholder shown while empty or loading without a renderable value.
     case placeholder
 }
 
@@ -107,6 +106,14 @@ private enum AsyncContentFailureRendering {
         case .retained: .retainedOrHidden
         }
     }
+
+    func showsFailure(hasValue: Bool) -> Bool {
+        switch self {
+        case .hidden, .retainedOrHidden: false
+        case .retainedOrFailure: !hasValue
+        case .failureContent: true
+        }
+    }
 }
 
 // Keep every value-backed phase in one case so SwiftUI preserves the content subtree when the
@@ -175,26 +182,14 @@ private enum AsyncContentData<Value> {
     ) -> AsyncContentPresentation<Value> {
         switch self {
         case .value(let data):
-            let snapshot = data.untrackedPresentation
-            return AsyncContentPresentation(
-                rendering: snapshot.asyncContentRendering(
-                    loadingPolicy: loadingPolicy,
-                    failureRendering: failureRendering,
-                    project: { .some($0) }
-                ),
-                revision: snapshot.revision,
-                phase: AsyncContentPhase(snapshot.phase)
+            data.untrackedPresentation.asyncContentPresentation(
+                loadingPolicy: loadingPolicy, failureRendering: failureRendering,
+                project: { .some($0) }
             )
         case .optionalValue(let data):
-            let snapshot = data.untrackedPresentation
-            return AsyncContentPresentation(
-                rendering: snapshot.asyncContentRendering(
-                    loadingPolicy: loadingPolicy,
-                    failureRendering: failureRendering,
-                    project: { $0 }
-                ),
-                revision: snapshot.revision,
-                phase: AsyncContentPhase(snapshot.phase)
+            data.untrackedPresentation.asyncContentPresentation(
+                loadingPolicy: loadingPolicy, failureRendering: failureRendering,
+                project: { $0 }
             )
         }
     }
@@ -476,61 +471,35 @@ private struct AsyncContentRenderer<Value, Content: View, FailureContent: View>:
 }
 
 private extension ViewData.Presentation {
-    func asyncContentRendering<Output>(
+    func asyncContentPresentation<Output>(
         loadingPolicy: AsyncContentLoadingPolicy<Output>,
         failureRendering: AsyncContentFailureRendering,
         project: (Value) -> Output?
-    ) -> AsyncContentRendering<Output> {
-        let projectedLatest: Output? = switch latestValue {
-        case .unavailable:
-            nil
-        case .available(let value):
-            project(value)
+    ) -> AsyncContentPresentation<Output> {
+        let projected: Output? = switch latestValue {
+        case .unavailable: nil
+        case .available(let value): project(value)
         }
-
-        return switch phase {
-        case .empty:
-            loadingPolicy.presentation(retained: projectedLatest)
-                .map { .content($0.value, $0.source) }
-                ?? .hidden
-        case .loading:
-            loadingFailureRendering(
-                failureRendering: failureRendering,
-                hasProjectedLatest: projectedLatest != nil
-            )
-                ?? loadingPolicy.presentation(retained: projectedLatest)
-                    .map { .content($0.value, $0.source) }
-                ?? .hidden
-        case .success:
-            projectedLatest.map { .content($0, .latest) } ?? .hidden
-        case .failure(let error):
-            switch failureRendering {
-            case .hidden:
-                .hidden
-            case .retainedOrHidden:
-                projectedLatest.map { .content($0, .retained) } ?? .hidden
-            case .retainedOrFailure:
-                projectedLatest.map { .content($0, .retained) }
-                    ?? .failure(error, retryAction)
-            case .failureContent:
-                .failure(error, retryAction)
+        let phase = self.phase
+        let rendering: AsyncContentRendering<Output>
+        if let error, failureRendering.showsFailure(hasValue: projected != nil) {
+            // Keep a visible failure builder in place while retrying.
+            rendering = .failure(error, retryAction)
+        } else {
+            rendering = switch phase {
+            case .empty, .loading:
+                loadingPolicy.presentation(retained: projected)
+                    .map { .content($0.value, $0.source) } ?? .hidden
+            case .success:
+                projected.map { .content($0, .latest) } ?? .hidden
+            case .failure:
+                failureRendering == .hidden
+                    ? .hidden
+                    : projected.map { .content($0, .retained) } ?? .hidden
             }
         }
-    }
-
-    private func loadingFailureRendering<Output>(
-        failureRendering: AsyncContentFailureRendering,
-        hasProjectedLatest: Bool
-    ) -> AsyncContentRendering<Output>? {
-        guard let error = loadingFailure else { return nil }
-
-        return switch failureRendering {
-        case .hidden, .retainedOrHidden:
-            nil
-        case .retainedOrFailure where hasProjectedLatest:
-            nil
-        case .retainedOrFailure, .failureContent:
-            .failure(error, retryAction)
-        }
+        return AsyncContentPresentation(
+            rendering: rendering, revision: revision, phase: AsyncContentPhase(phase)
+        )
     }
 }

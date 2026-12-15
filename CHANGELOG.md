@@ -16,6 +16,8 @@
   update, avoiding a second subscription.
 - Hot streams now create their iterator before `refresh:` runs, so streams that subscribe in
   `makeAsyncIterator()` can receive an immediate refresh.
+- Writing presentation state no longer registers an observation dependency. An earlier
+  load cannot settle a newer load started by a presentation observer.
 
 ## v3.1.0
 

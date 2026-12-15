@@ -134,6 +134,21 @@ struct AsyncContentTests {
         #expect(observation.cycles == 0)
     }
 
+    @Test("Updating presentation alone does not register an observation dependency")
+    func writesDoNotObservePresentation() {
+        let data = ViewData(.available(1))
+        let observation = ObservationCounter()
+        _ = data.latestValueRevision
+        observation.track {
+            data.set(2)
+            let token = data.beginLoading()
+            data.finishLoading(token)
+            data.reset()
+        }
+        data.set(3)
+        #expect(observation.cycles == 0)
+    }
+
     @Test("AsyncContent observation forwards accepted presentation changes")
     func bodyObservesPresentation() {
         let data = ViewData(.available(1))
@@ -456,6 +471,29 @@ struct AsyncContentTests {
 
         let error = try #require(content.rendering.failure?.error as? TestError)
         #expect(error == .expected)
+    }
+
+    @Test("Retry keeps the failure visible only where an available nil could not render")
+    func optionalRetryProjection() throws {
+        let data = ViewData<Int?>()
+        data.replace(value: .available(nil), error: TestError.expected)
+        let standard = AsyncContent(data, loading: .placeholder(10), failure: .retained) { _, _ in
+            Text("Value")
+        } failure: { _, _ in Text("Failure") }
+        let unwrapped = AsyncContent(unwrapping: data, loading: .placeholder(10), failure: .retained) { _, _ in
+            Text("Value")
+        } failure: { _, _ in Text("Failure") }
+
+        let token = data.beginLoading()
+        let retained = try #require(standard.rendering.content)
+        #expect(retained.value == nil)
+        #expect(retained.source == .retained)
+        #expect(unwrapped.rendering.failure?.error as? TestError == .expected)
+
+        data.set(42)
+        data.finishLoading(token)
+        #expect(standard.rendering.content?.source == .latest)
+        #expect(unwrapped.rendering.content?.value == 42)
     }
 
     @Test("A placeholder policy yields to retained content")

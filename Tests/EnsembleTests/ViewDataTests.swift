@@ -319,6 +319,33 @@ struct ViewDataTests {
         #expect(data.latestValueRevision != initial)
     }
 
+    @Test("A load started by a presentation observer owns its own completion token")
+    func nestedLoadPreservesFailure() throws {
+        final class Observer: ViewDataPresentationObserver {
+            let data: ViewData<Int>
+            var nested: UInt?
+
+            init(_ data: ViewData<Int>) { self.data = data }
+
+            func viewDataDidUpdate(phaseChanged: Bool) {
+                if phaseChanged, data.isLoading { nested = data.beginLoading() }
+            }
+        }
+
+        let data = ViewData(.available(7))
+        data.fail(TestError.expected)
+        let observer = Observer(data)
+        data.addPresentationObserver(observer)
+        let first = data.beginLoading()
+        let second = try #require(observer.nested)
+        #expect(first != second)
+        data.finishLoading(first)
+        #expect(data.isLoading)
+        data.finishLoading(second)
+        #expect(data.isFailed)
+        #expect(data.latestValue == .available(7))
+    }
+
     @Test("A successful update invalidates presentation coherently")
     func successfulUpdateIsCoherent() {
         let data = ViewData(.available([1, 2, 3]))

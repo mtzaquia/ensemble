@@ -132,17 +132,6 @@ public final class ViewData<Value> {
         /// A subsequent successful update recovers the state without requiring a new binding.
         case failure(any Error)
 
-        fileprivate init(value: ViewDataAvailability<Value>, error: (any Error)? = nil) {
-            if let error {
-                self = .failure(error)
-            } else {
-                switch value {
-                case .unavailable: self = .empty
-                case .available: self = .success
-                }
-            }
-        }
-
         /// The case-only identity of this phase, without its associated error.
         public var kind: Kind {
             switch self {
@@ -155,12 +144,22 @@ public final class ViewData<Value> {
     }
 
     struct Presentation {
-        var phase: Phase
         var latestValue: ViewDataAvailability<Value>
-        var retryAction: ViewDataRetryAction? = nil
-        var loadingFailure: (any Error)? = nil
+        var error: (any Error)?
+        var loadingToken: UInt?
+        var retryAction: ViewDataRetryAction?
         var latestValueRevision = ViewDataLatestValueRevision()
         var presentationRevision: UInt = 0
+
+        // Starting a load leaves the last outcome intact. A silent completion reveals it again.
+        var phase: Phase {
+            if loadingToken != nil { return .loading }
+            if let error { return .failure(error) }
+            switch latestValue {
+            case .unavailable: return .empty
+            case .available: return .success
+            }
+        }
 
         var revision: ViewDataPresentationRevision {
             ViewDataPresentationRevision(
@@ -170,25 +169,16 @@ public final class ViewData<Value> {
         }
     }
 
-    @ObservationIgnored private var rawPresentation: Presentation
+    @ObservationIgnored private(set) var untrackedPresentation: Presentation
     @ObservationIgnored private var presentationObservers: [WeakViewDataPresentationObserver] = []
     @ObservationIgnored private var tracksLatestValueRevision = false
 
-    // All public presentation reads still share one Observation key. AsyncContent's adapter reads
-    // the untracked snapshot instead, so a raw update cannot overwrite its local transaction.
+    // Public reads observe one coherent snapshot. AsyncContent forwards updates through
+    // its own observation so each view keeps its own transaction.
     private var presentation: Presentation {
-        get {
-            access(keyPath: \.presentation)
-            return rawPresentation
-        }
-        set {
-            withMutation(keyPath: \.presentation) {
-                rawPresentation = newValue
-            }
-        }
+        access(keyPath: \.presentation)
+        return untrackedPresentation
     }
-
-    var untrackedPresentation: Presentation { rawPresentation }
 
     /// The current lifecycle phase, including the latest error when the phase is failed.
     public var phase: Phase {
@@ -212,33 +202,17 @@ public final class ViewData<Value> {
         return presentation.latestValueRevision
     }
 
-    var presentationRevision: ViewDataPresentationRevision {
-        ViewDataPresentationRevision(
-            sourceID: presentation.latestValueRevision.sourceID,
-            revision: presentation.presentationRevision
-        )
-    }
-
-    var retryAction: ViewDataRetryAction? {
-        presentation.retryAction
-    }
-
-    var loadingFailure: (any Error)? {
-        presentation.loadingFailure
-    }
+    var presentationRevision: ViewDataPresentationRevision { presentation.revision }
+    var retryAction: ViewDataRetryAction? { presentation.retryAction }
 
     @ObservationIgnored private var nextLoadingToken: UInt = 0
-    @ObservationIgnored private var currentLoadingToken: UInt?
 
     // One binding owns this value's source configuration and active subscription.
     @ObservationIgnored var binding: ViewDataBinding<Value>?
 
     /// Creates empty presentation state.
     public init() {
-        self.rawPresentation = Presentation(
-            phase: .empty,
-            latestValue: .unavailable
-        )
+        untrackedPresentation = Presentation(latestValue: .unavailable)
     }
 
     /// Creates presentation state from an initial value's availability.
@@ -250,10 +224,7 @@ public final class ViewData<Value> {
     ///
     /// - Parameter initialValue: The successful value, if any, to expose from creation.
     public init(_ initialValue: ViewDataAvailability<Value>) {
-        self.rawPresentation = Presentation(
-            phase: Phase(value: initialValue),
-            latestValue: initialValue
-        )
+        untrackedPresentation = Presentation(latestValue: initialValue)
     }
 
     // Work around swiftlang/swift#90385.
@@ -265,41 +236,26 @@ public final class ViewData<Value> {
     }
 
     func replace(value: ViewDataAvailability<Value>, error: (any Error)?) {
-        currentLoadingToken = nil
-        updatePresentation(
-            advancingLatestValueRevision: shouldAdvanceLatestValueRevision(for: value)
-        ) {
-            $0.latestValue = value
-            $0.phase = Phase(value: value, error: error)
-            $0.loadingFailure = nil
+        updatePresentation(replacing: value) {
+            $0.loadingToken = nil
+            $0.error = error
         }
     }
 
     func fail(_ error: any Error) {
-        currentLoadingToken = nil
         updatePresentation {
-            $0.phase = .failure(error)
-            $0.loadingFailure = nil
+            $0.loadingToken = nil
+            $0.error = error
         }
     }
 
     @discardableResult
     func beginLoading(seed: ViewDataAvailability<Value>? = nil) -> UInt {
         nextLoadingToken &+= 1
-        currentLoadingToken = nextLoadingToken
-        updatePresentation(advancingLatestValueRevision: seed.map(shouldAdvanceLatestValueRevision) ?? false) {
-            if let seed { $0.latestValue = seed }
-            switch $0.phase {
-            case .failure(let error):
-                $0.loadingFailure = error
-            case .loading:
-                break // Preserve a failure retained by an overlapping reload.
-            case .empty, .success:
-                $0.loadingFailure = nil
-            }
-            $0.phase = .loading
-        }
-        return nextLoadingToken
+        // An observer can start another load before this call returns.
+        let token = nextLoadingToken
+        updatePresentation(replacing: seed) { $0.loadingToken = token }
+        return token
     }
 
     /// Removes the latest value and returns the presentation to ``Phase/empty``.
@@ -320,25 +276,15 @@ extension ViewData {
     }
 
     func removeRetryAction() {
-        guard retryAction != nil else { return }
+        guard untrackedPresentation.retryAction != nil else { return }
         updatePresentation {
             $0.retryAction = nil
         }
     }
 
     func finishLoading(_ token: UInt) {
-        guard currentLoadingToken == token else { return }
-        currentLoadingToken = nil
-        updatePresentation {
-            $0.phase = Phase(value: $0.latestValue, error: $0.loadingFailure)
-            $0.loadingFailure = nil
-        }
-    }
-
-    private func shouldAdvanceLatestValueRevision(for replacement: ViewDataAvailability<Value>) -> Bool {
-        guard tracksLatestValueRevision, case .available(let value) = replacement,
-              case .available(let latestValue) = presentation.latestValue else { return false }
-        return valuesAreEqual(latestValue, value) == false
+        guard untrackedPresentation.loadingToken == token else { return }
+        updatePresentation { $0.loadingToken = nil }
     }
 
     private func valuesAreEqual(_ lhs: Value, _ rhs: Value) -> Bool {
@@ -355,17 +301,35 @@ extension ViewData {
     }
 
     private func updatePresentation(
-        advancingLatestValueRevision: Bool = false,
+        replacing value: ViewDataAvailability<Value>? = nil,
         _ update: (inout Presentation) -> Void
     ) {
-        var nextPresentation = presentation
-        update(&nextPresentation)
-        if advancingLatestValueRevision {
-            nextPresentation.latestValueRevision = nextPresentation.latestValueRevision.advanced()
+        var next = untrackedPresentation
+        if let value {
+            if tracksLatestValueRevision,
+               case .available(let previous) = next.latestValue,
+               case .available(let replacement) = value,
+               !valuesAreEqual(previous, replacement) {
+                next.latestValueRevision = next.latestValueRevision.advanced()
+            }
+            next.latestValue = value
         }
-        nextPresentation.presentationRevision &+= 1
-        let phaseChanged = presentation.phase.kind != nextPresentation.phase.kind
-        presentation = nextPresentation
+        update(&next)
+        next.presentationRevision &+= 1
+        let phaseChanged = untrackedPresentation.phase.kind != next.phase.kind
+
+        // Publish the whole snapshot atomically. Intermediate states previously triggered
+        // extra SwiftUI transactions that intermittently broke animations. When revisiting
+        // phase and value animations, verify that a single update never exposes a partial state.
+        withMutation(keyPath: \.presentation) {
+            untrackedPresentation = next
+        }
+
+        guard !presentationObservers.isEmpty else { return }
+        if presentationObservers.count == 1, let observer = presentationObservers[0].value {
+            observer.viewDataDidUpdate(phaseChanged: phaseChanged)
+            return
+        }
         presentationObservers.removeAll { $0.value == nil }
         // Snapshot live observers before delivery; a callback may reconfigure its registration.
         let observers = presentationObservers.compactMap(\.value)

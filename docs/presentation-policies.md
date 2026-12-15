@@ -1,17 +1,26 @@
 # Presentation policies
 
-`AsyncContent` turns `ViewData` into one of three rendered categories: hidden, successful content,
-or failure content. It adds no layout container, so each call site can choose policies for a row,
-section, stack, list, or larger region.
+`ViewData.phase` tells you what is happening. `ViewData.latestValue` tells you what data is
+available to show. `AsyncContent` applies the policies you choose for each view.
+
+| Phase | What `latestValue` can contain |
+| --- | --- |
+| `.empty` | No value yet, or the previous value was cleared. |
+| `.loading` | A retained value while refreshing, or no value during an initial load. |
+| `.success` | An available value, including an empty collection or a successful `nil`. |
+| `.failure` | A retained value alongside the error, or no value. |
+
+For example, a failed refresh can leave the last rows on screen. A retry changes the phase
+to `.loading`. If it finishes without an update, the previous failure becomes current again.
 
 ## Resolve the rendered category
 
-`AsyncContent` first projects the latest successful value, then applies the policy for the current
-phase. Successful content carries an `AsyncContentSource` describing what the builder received:
+`AsyncContent` can show content, show a failure, or render nothing. It adds no layout container.
+The content builder receives an `AsyncContentSource` that identifies the value it was given.
 
-- `.latest` for the current successful value;
-- `.retained` for a previous successful value shown during loading or failure;
-- `.placeholder` for caller-supplied presentation input.
+- `.latest` is the current successful value.
+- `.retained` is a successful value shown during loading or failure.
+- `.placeholder` is a fallback provided by the view.
 
 Placeholders are never stored in `ViewData.latestValue`. An empty collection is still a successful
 value and belongs in the content builder.
