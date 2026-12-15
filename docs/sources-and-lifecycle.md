@@ -68,8 +68,10 @@ A refresh or producer action may return before the stream delivers its outcome. 
 An identity change for a [producer](source-backed-data.md#loadable-sources) replaces it
 with the new producer's cache.
 
-For ongoing streams, supply `refresh:` and await the actual work inside it. Register for
-updates synchronously or buffer them so an immediate refresh can publish safely.
+For ongoing streams, supply `refresh:` and await the actual work inside it. Ensemble creates
+the iterator before calling `refresh:` or `viewDataLoad(_:)`. Register for updates in the
+factory or in `makeAsyncIterator()`. If registration happens in `next()` or asynchronously,
+buffer or replay updates until the subscription is ready.
 
 If the action returns while the data is still loading, Ensemble restores the preceding
 failure, retained success, or empty state. A completed stream resubscribes before a new refresh.

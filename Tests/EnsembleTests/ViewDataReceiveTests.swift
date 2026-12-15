@@ -110,6 +110,41 @@ struct ViewDataReceiveTests {
         #expect(await eventually { data.latestValue == .available(42) })
     }
 
+    @Test("Immediate refresh publishes to the iterator created for that subscription")
+    func iteratorBeforeRefresh() async throws {
+        let source = IteratorSource()
+        let model = SourceFixture<Int, _>(make: { source }, refresh: source.refresh)
+        defer { withExtendedLifetime(model) {} }
+        let data = model.data
+        #expect(source.iterators == 0)
+        await data.reload()
+        try #require(source.iteratorsAtRefresh == [1])
+        try #require(await eventually { data.latestValue == .available(1) })
+
+        await data.reload(.userInitiated)
+        try #require(await eventually { data.latestValue == .available(2) })
+        source.finish()
+        try #require(await eventually { data.binding?.isRunning == false })
+        await data.reload()
+        #expect(source.iteratorsAtRefresh == [1, 1, 2])
+        #expect(await eventually { data.latestValue == .available(3) })
+    }
+
+    @Test("Changing identity during iterator registration skips the obsolete refresh")
+    func identityChangesDuringRegistration() async throws {
+        let original = IteratorSource()
+        let replacement = IteratorSource()
+        let model = SourceFixture<Int, _>(make: { original }, refresh: original.refresh)
+        defer { withExtendedLifetime(model) {} }
+        original.onRegister = { [weak model] in model?.factory = { replacement } }
+        let data = model.data
+        await data.reload()
+        try #require(await eventually { replacement.iterators == 1 })
+        #expect(original.iteratorsAtRefresh.isEmpty)
+        replacement.refresh()
+        #expect(await eventually { data.latestValue == .available(1) })
+    }
+
     @Test("Async macro refresh waits for producer work and publishes through receive")
     func asyncMacroRefresh() async {
         let source = AdaptedSource()
@@ -208,6 +243,30 @@ struct ViewDataReceiveTests {
         #expect(source.connections == 2)
     }
 
+    @Test("A cancelled reload discards a late iterator result before calling the adapter")
+    func cancellationDuringNext() async throws {
+        let source = SuspendedIterator()
+        var deliveries = 0
+        let model = SourceFixture<Int, _>(.available(7), make: { source }) { _, result, sink in
+            deliveries += 1
+            sink.receive(result)
+        }
+        defer { withExtendedLifetime(model) {} }
+        let data = model.data
+        let request = Task { await data.reload() }
+        defer { request.cancel() }
+        try #require(await eventually { source.pending != nil })
+        request.cancel()
+        source.pending?.resume(returning: .success(42))
+        await request.value
+
+        #expect(source.polls == 1)
+        #expect(deliveries == 0)
+        #expect(data.latestValue == .available(7))
+        #expect(data.phase.kind == .success)
+        #expect(data.retryAction == nil)
+    }
+
     @Test("Cold reload waits for completion and cancellation stops that request")
     func coldRequestLifetime() async {
         var producers: [AsyncStream<Result<Int, AdaptedFailure>>.Continuation] = []
@@ -251,6 +310,45 @@ struct ViewDataReceiveTests {
 }
 
 private enum AdaptedFailure: Error { case offline }
+
+// Simulate a single request that has already started and cannot be interrupted.
+private final class SuspendedIterator: @MainActor AsyncSequence, @MainActor AsyncIteratorProtocol {
+    typealias Element = Result<Int, AdaptedFailure>
+    private(set) var pending: CheckedContinuation<Element?, Never>?
+    private(set) var polls = 0
+
+    func makeAsyncIterator() -> SuspendedIterator { self }
+
+    func next() async -> Element? {
+        polls += 1
+        guard polls == 1 else { return nil }
+        return await withCheckedContinuation { pending = $0 }
+    }
+}
+
+// This stream starts observing only when the client creates an iterator. No replay.
+private final class IteratorSource: @MainActor AsyncSequence {
+    typealias Element = Result<Int, AdaptedFailure>
+    private var continuation: AsyncStream<Element>.Continuation?
+    var onRegister: (() -> Void)?
+    private(set) var iterators = 0
+    private(set) var iteratorsAtRefresh: [Int] = []
+
+    func makeAsyncIterator() -> AsyncStream<Element>.Iterator {
+        iterators += 1
+        let pair = AsyncStream<Element>.makeStream()
+        continuation = pair.continuation
+        onRegister?()
+        return pair.stream.makeAsyncIterator()
+    }
+
+    func refresh() {
+        iteratorsAtRefresh.append(iterators)
+        continuation?.yield(.success(iteratorsAtRefresh.count))
+    }
+
+    func finish() { continuation?.finish() }
+}
 
 private enum AdaptedUpdate {
     case result(Result<Int, AdaptedFailure>)

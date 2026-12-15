@@ -13,6 +13,8 @@
 - Defer value comparisons until the first read of `latestValueRevision`.
 - The first cold reload after an identity change now shares the pending fetch until its first
   update, avoiding a second subscription.
+- Hot streams now create their iterator before `refresh:` runs, so streams that subscribe in
+  `makeAsyncIterator()` can receive an immediate refresh.
 
 ## v3.1.0
 

@@ -125,9 +125,7 @@ final class ViewDataBinding<Value> {
             LoadableSource(
                 subscribe: { binding, connection in
                     guard binding.accepts(connection) else { return }
-                    let subscription = SourceSubscription(iterator: source.viewDataUpdates().makeAsyncIterator())
-                    guard binding.accepts(connection) else { return }
-                    binding.consume(subscription, on: connection) { element, sink in
+                    binding.consume(source.viewDataUpdates(), on: connection) { element, sink in
                         guard let owner else { return }
                         withExtendedLifetime(owner) {
                             source.viewDataReceive(element, into: sink)
@@ -396,6 +394,9 @@ final class ViewDataBinding<Value> {
         on connection: Connection,
         receive: @escaping @MainActor (Source.Element, ViewDataSink<Value>) -> Void
     ) {
+        let subscription = SourceSubscription(iterator: source.makeAsyncIterator())
+        // Creating an iterator runs source code and can change the selected identity.
+        guard accepts(connection) else { return }
         let sink = ViewDataSink<Value> { [weak self] change in
             guard let self, self.accepts(connection), let destination = self.destination else { return }
             connection.canJoinInitialLoad = false
@@ -422,9 +423,10 @@ final class ViewDataBinding<Value> {
                 }
             }
             do {
-                for try await element in source {
-                    guard !Task.isCancelled, self?.accepts(connection) == true else { return }
+                try await subscription.consume { element in
+                    guard self?.accepts(connection) == true else { return false }
                     receive(element, sink)
+                    return true
                 }
             } catch is CancellationError {
                 // Producer cancellation settles loading without disabling the retry action.
@@ -445,10 +447,17 @@ final class ViewDataBinding<Value> {
     }
 }
 
-// Capture the iterator at subscription time, before a load can publish an update. Iteration
-// continues through the same for-await path as a regular sequence.
+// Register before a refresh or load can publish. Keep the iterator type explicit so
+// for-await can use the same loop on systems predating next(isolation:).
 private nonisolated struct SourceSubscription<AsyncIterator: AsyncIteratorProtocol>: AsyncSequence {
     let iterator: AsyncIterator
 
     func makeAsyncIterator() -> AsyncIterator { iterator }
+
+    @MainActor
+    func consume(_ receive: (AsyncIterator.Element) -> Bool) async throws {
+        for try await element in self {
+            guard !Task.isCancelled, receive(element) else { return }
+        }
+    }
 }

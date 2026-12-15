@@ -27,7 +27,9 @@ import os
 final class ViewDataConnection<Value> {
     let generation: UInt
     private weak var destination: ViewData<Value>?
-    private let validity = SourceValidity()
+    // Only an awaited cold request can revoke this connection off the main actor.
+    private var coldRequest: SourceValidity?
+    private var isCancelled = false
     private(set) var needsRebind = false
 
     var subscription: Task<Void, Never>?
@@ -41,12 +43,11 @@ final class ViewDataConnection<Value> {
         self.destination = destination
     }
 
-    var isValid: Bool { validity.isValid }
+    var isValid: Bool { !needsRebind && !isCancelled && coldRequest?.isValid != false }
     var needsSubscription: Bool { subscription == nil || !isValid }
 
     func invalidateIdentity() {
         needsRebind = true
-        validity.invalidate()
     }
 
     @discardableResult
@@ -79,19 +80,22 @@ final class ViewDataConnection<Value> {
     }
 
     func waitForColdRequest() async {
-        let subscription = subscription
-        let validity = validity
+        guard let subscription else { return }
+        let validity = SourceValidity()
+        coldRequest = validity
         await withTaskCancellationHandler {
-            await subscription?.value
+            await subscription.value
         } onCancel: {
             // Revoke retained sinks immediately, even before the main actor resumes.
             validity.invalidate()
-            subscription?.cancel()
+            subscription.cancel()
         }
+        if !validity.isValid { isCancelled = true }
+        coldRequest = nil
     }
 
     func cancel() {
-        validity.invalidate()
+        isCancelled = true
         subscription?.cancel()
         for load in loads.values { load.cancel() }
         loads.removeAll()

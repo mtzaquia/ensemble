@@ -41,7 +41,8 @@
 /// between callbacks. Returned streams manage their own captures and cancellation.
 ///
 /// Source construction runs outside observation tracking. Add `id:` to rebind automatically.
-/// A hot stream must register or buffer updates before `refresh` can publish.
+/// Ensemble creates the iterator before calling `refresh`. If observation starts later,
+/// buffer or replay updates so an immediate refresh can publish safely.
 ///
 /// - Parameters:
 ///   - initial: An optional synchronous seed, evaluated once in the first reader's context.
