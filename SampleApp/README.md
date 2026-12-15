@@ -76,29 +76,21 @@ Package tests also cover request completion, cancellation, reset, and rebinding 
 
 ## Animated reordering
 
-The `animated-reordering` scenario is the direct animation acceptance path:
+Open **Animated reordering** without `UI_TESTING` to observe motion. The list uses
+`.asyncContentAnimations(phase:content:)`. Each toggle switches one argument between
+`.default` and `nil`.
 
-1. A placeholder is mounted without a first-draw fly-in.
-2. A delayed local result replaces it without an Ensemble animation because phase animation starts
-   disabled.
-3. Consumer-owned animation on the enclosing `List`, driven by `latestValueRevision`, handles
-   stable-ID insertion, removal, and reordering while row detail changes use a row-level trigger.
-4. Hide and restore the section to see phase-driven removal and insertion.
-5. Toggle consumer list animation and phase animation independently.
-6. Enable phase animation and use “Replay placeholder loading” to
-   opt into `.phaseAnimation(.snappy)`, then disable it and replay again to compare. The sibling
-   updates alongside the reset without being configured for a phase animation.
+1. The placeholder appears on first layout. Its replacement is immediate with phase animation off.
+2. Choose **Update sibling and rows**. Existing rows move by stable ID and one row is replaced.
+   Turn **Animate row changes** off and repeat.
+3. Try **Hide rows**, **Restore rows**, and **Replay placeholder loading** with **Animate phase
+   changes** off and on. The row setting stays independent.
+4. Watch the sibling counter update alongside the rows. It has no local animation.
 
-The source badge, stable row identifiers, inserted and removed rows, changed row detail, and action
-text make each ownership boundary legible. The same ambient-transaction approach works when the
-identity-bearing content is hosted by a list, stack, or another container. UI tests verify
-placeholder/latest visibility, both reorder directions, hidden/restore behavior, and all animation
-toggles. Hosted SwiftUI package tests inspect descendant transactions and native List row-position
-animations to verify phase-animation scope, the unanimated default, inherited transactions, and
-same-phase updates. The independent-sections screen applies `.phaseAnimation(.snappy)` to its
-entire List; no additional List animation modifier is needed for its phase-driven structural changes.
-Final-state UI tests do not prove motion; inspect the scenario directly in Simulator for that part
-of the contract.
+The independent sections screen applies `.asyncContentAnimations(phase: .default)` once to the
+list. UI tests check final state. Hosted SwiftUI tests also sample native row movement.
+See [animation patterns](../docs/presentation-policies.md#own-animation-at-the-right-boundary)
+for standalone views, transition timing and caller transactions.
 
 ## Independent sections and batch reload
 

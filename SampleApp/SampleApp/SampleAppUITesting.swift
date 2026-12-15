@@ -63,7 +63,7 @@ enum SampleScenario: String, CaseIterable, Identifiable {
         case .cachedRefresh:
             "Keep populated and empty results through refresh; invalidate to restore placeholders."
         case .animatedReordering:
-            "Presentation transitions and consumer-owned stable-ID row animation."
+            "Control phase transitions and stable-ID row changes independently."
         case .independentSections:
             "Reload several sections together while failures and retries remain independent."
         }

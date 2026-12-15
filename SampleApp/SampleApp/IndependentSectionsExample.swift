@@ -94,7 +94,7 @@ struct IndependentSectionsExample: View {
                 .accessibilityIdentifier(SampleAppAccessibility.independentSectionsReload)
             }
         }
-        .phaseAnimation(.snappy)
+        .asyncContentAnimations(phase: .default)
         .accessibilityIdentifier(SampleAppAccessibility.independentSectionsScreen)
         .navigationTitle("Independent sections")
         .task { await viewModel.reload(.automatic) }

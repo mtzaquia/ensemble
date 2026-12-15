@@ -416,14 +416,15 @@ nonisolated final class SampleAppUITests: XCTestCase {
             phaseAnimation.tap()
             scrollUntilHittable(replay, direction: .up)
             replay.tap()
+            // List can unmount the sibling row while the replay controls are onscreen.
+            // Reveal the placeholder and the adjacent counter before querying either one.
+            app.swipeDown()
+            app.swipeDown()
+            XCTAssertTrue(placeholder.waitForExistence(timeout: 2))
             XCTAssertTrue(waitForLabelContaining(
                 "Sibling update \(expectedSibling)",
                 on: element(A11y.animatedReorderingSibling)
             ))
-            // Redacted placeholder text is not hittable. Reveal it without waiting for a tap target.
-            app.swipeDown()
-            app.swipeDown()
-            XCTAssertTrue(placeholder.waitForExistence(timeout: 2))
             XCTAssertTrue(waitForNonExistence(placeholder, timeout: 10))
             XCTAssertTrue(first.waitForExistence(timeout: 3))
         }

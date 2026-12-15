@@ -26,7 +26,7 @@ import SwiftUI
 
 struct AnimatedReorderingExample: View {
     @State private var viewModel = AnimatedReorderingViewModel()
-    @State private var animatesListChanges = true
+    @State private var animatesContent = true
     @State private var animatesPhases = false
     @State private var hidesRows = false
 
@@ -50,10 +50,10 @@ struct AnimatedReorderingExample: View {
             }
 
             Section("Action") {
-                Toggle("Animate consumer list changes", isOn: $animatesListChanges)
+                Toggle("Animate row changes", isOn: $animatesContent)
                     .accessibilityIdentifier(SampleAppAccessibility.animatedReorderingAnimation)
 
-                Toggle("Animate internal phase changes", isOn: $animatesPhases)
+                Toggle("Animate phase changes", isOn: $animatesPhases)
                     .accessibilityIdentifier(SampleAppAccessibility.animatedReorderingPhaseAnimation)
 
                 Button("Replay placeholder loading") {
@@ -90,15 +90,15 @@ struct AnimatedReorderingExample: View {
                 )
                 Label(
                     animatesPhases
-                        ? "Phase animation is local to AsyncContent"
-                        : "Internal phase animation is off by default",
+                        ? "Phase animation is on"
+                        : "Phase animation is off",
                     systemImage: "arrow.trianglehead.2.clockwise"
                 )
                 Label(
-                    animatesListChanges
-                        ? "The List owns stable-ID structural motion"
-                        : "Consumer list animation is disabled",
-                    systemImage: animatesListChanges ? "sparkles" : "sparkles.slash"
+                    animatesContent
+                        ? "Stable rows animate when reordered"
+                        : "Row changes are immediate",
+                    systemImage: animatesContent ? "sparkles" : "sparkles.slash"
                 )
                 Label(
                     "The sibling has no explicit content animation",
@@ -106,9 +106,9 @@ struct AnimatedReorderingExample: View {
                 )
             }
         }
-        .animation(
-            animatesListChanges ? .snappy : nil,
-            value: viewModel.entries.latestValueRevision
+        .asyncContentAnimations(
+            phase: animatesPhases ? .default : nil,
+            content: animatesContent ? .default : nil
         )
         .accessibilityIdentifier(SampleAppAccessibility.animatedReorderingScreen)
         .navigationTitle("Animated reordering")
@@ -124,7 +124,6 @@ struct AnimatedReorderingExample: View {
                 rowsSection(entries: entries, source: source)
             }
         }
-        .phaseAnimation(animatesPhases ? .snappy : nil)
     }
 
     @ViewBuilder
@@ -139,13 +138,12 @@ struct AnimatedReorderingExample: View {
 
             ForEach(entries) { entry in
                 SampleEntryRow(entry: entry)
-                    .animation(animatesListChanges ? .snappy : nil, value: entry.detail)
             }
             .redacted(reason: source == .placeholder ? .placeholder : [])
         } header: {
             Text("Stable-ID rows")
         } footer: {
-            Text("The List revision animates stable-ID structure; each row owns its values.")
+            Text("The List uses stable IDs to move existing rows when content changes.")
         }
     }
 }
