@@ -4,6 +4,18 @@ Macro property reads create and seed presentation data without connecting the so
 whether they are exercising presentation alone or the producer's updates. No SwiftUI host is needed
 for model, adapter, identity, reload, or ownership tests.
 
+## Check the public API
+
+Run `swift test --filter EnsembleConsumerTests` to exercise the [consumer target](../Tests/EnsembleConsumerTests).
+It imports `Ensemble` normally and uses Swift 6's default isolation with explicit main-actor
+annotations. It also runs as part of `swift test`.
+
+Keep [Version31.swift](../Tests/EnsembleConsumerTests/Version31.swift) compatible with the
+3.1.0 tag. The package suite compiles those calls against the checkout. The current tests
+cover source inference, producer requests, cancellation and SwiftUI failure rendering.
+The SwiftUI examples also check initializer and modifier availability at compile time.
+Use the [sample app](../SampleApp/README.md) to inspect native list motion.
+
 ## Keep presentation tests passive
 
 Read `latestValue` or `phase` to assert a seed. A one-shot load can exercise success and

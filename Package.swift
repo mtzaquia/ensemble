@@ -42,6 +42,10 @@ let package = Package(
             ]
         ),
         .testTarget(
+            name: "EnsembleConsumerTests",
+            dependencies: ["Ensemble"]
+        ),
+        .testTarget(
             name: "EnsembleTests",
             dependencies: ["Ensemble"],
             swiftSettings: [
