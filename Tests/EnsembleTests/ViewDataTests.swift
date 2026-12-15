@@ -319,6 +319,40 @@ struct ViewDataTests {
         #expect(data.latestValueRevision != initial)
     }
 
+    @Test("Observer registration changes take effect after the current delivery")
+    func observerSnapshot() {
+        final class Observer: ViewDataPresentationObserver {
+            var count = 0
+            var onUpdate: (() -> Void)?
+
+            func viewDataDidUpdate(phaseChanged: Bool, valueWritten: Bool) {
+                count += 1
+                onUpdate?()
+            }
+        }
+
+        let data = ViewData<Int>()
+        let first = Observer()
+        let second = Observer()
+        let replacement = Observer()
+        data.addPresentationObserver(first)
+        data.addPresentationObserver(second)
+        data.addPresentationObserver(Observer())
+        first.onUpdate = {
+            data.removePresentationObserver(second)
+            data.addPresentationObserver(replacement)
+        }
+
+        data.set(1)
+        #expect(first.count == 1)
+        #expect(second.count == 1)
+        #expect(replacement.count == 0)
+        data.set(2)
+        #expect(first.count == 2)
+        #expect(second.count == 1)
+        #expect(replacement.count == 1)
+    }
+
     @Test("A load started by a presentation observer owns its own completion token")
     func nestedLoadPreservesFailure() throws {
         final class Observer: ViewDataPresentationObserver {

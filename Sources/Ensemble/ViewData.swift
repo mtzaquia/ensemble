@@ -324,9 +324,15 @@ extension ViewData {
             observer.viewDataDidUpdate(phaseChanged: phaseChanged, valueWritten: value != nil)
             return
         }
-        presentationObservers.removeAll { $0.value == nil }
         // Snapshot live observers before delivery; a callback may reconfigure its registration.
-        let observers = presentationObservers.compactMap(\.value)
+        var observers: [any ViewDataPresentationObserver] = []
+        observers.reserveCapacity(presentationObservers.count)
+        for entry in presentationObservers {
+            if let observer = entry.value { observers.append(observer) }
+        }
+        if observers.count != presentationObservers.count {
+            presentationObservers.removeAll { $0.value == nil }
+        }
         for observer in observers {
             observer.viewDataDidUpdate(phaseChanged: phaseChanged, valueWritten: value != nil)
         }
