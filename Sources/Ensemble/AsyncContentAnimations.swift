@@ -22,9 +22,42 @@
 
 import SwiftUI
 
-struct AsyncContentAnimations: Equatable {
-    let phase: Animation?
-    let content: Animation?
+// A single invalidation drives both layout and the affected presentations. Advancing a
+// second, child-local observation can make List consume an earlier, unanimated transaction.
+@Observable
+final class AsyncContentAnimationCoordinator {
+    struct Revisions {
+        var phase: UInt = 0
+        var content: UInt = 0
+        var immediate: UInt = 0
+    }
+
+    enum Change { case phase, content, immediate }
+
+    // Reading a counter to increment it must not subscribe the writer to future changes.
+    @ObservationIgnored private var counters = Revisions()
+
+    var revisions: Revisions {
+        access(keyPath: \.revisions)
+        return counters
+    }
+
+    func request(_ change: Change) {
+        withMutation(keyPath: \.revisions) {
+            switch change {
+            case .phase: counters.phase &+= 1
+            case .content: counters.content &+= 1
+            case .immediate: counters.immediate &+= 1
+            }
+        }
+    }
+}
+
+// The captured revisions invalidate readers through the environment in the same pass as
+// the modifier's transaction. The coordinator itself never retains a view or its data.
+struct AsyncContentAnimations {
+    let coordinator: AsyncContentAnimationCoordinator
+    let revisions: AsyncContentAnimationCoordinator.Revisions
 }
 
 extension EnvironmentValues {
@@ -32,16 +65,47 @@ extension EnvironmentValues {
     @Entry var ensemblePhaseTransition: AnyTransition? = nil
 }
 
-// Carry the choice made by each observer to the enclosing layout transaction. Setting
-// transaction.animation directly at the write would bypass a caller's disabled transaction.
-private enum AsyncContentAnimationKey: TransactionKey {
-    static let defaultValue: Animation? = nil
+// Nested configurations start with the caller's animation, including an explicit nil.
+// Only undo our own change if another SwiftUI modifier has not already replaced it.
+private struct AnimationOverride: TransactionKey {
+    static let defaultValue: AnimationOverride? = nil
+    let original: Animation?
+    let applied: Animation
 }
 
-extension Transaction {
-    var asyncContentAnimation: Animation? {
-        get { self[AsyncContentAnimationKey.self] }
-        set { self[AsyncContentAnimationKey.self] = newValue }
+func applyAsyncContentAnimation(_ animation: Animation?, to transaction: inout Transaction) {
+    guard let animation, !transaction.disablesAnimations else { return }
+    let original = transaction[AnimationOverride.self].map(\.original) ?? transaction.animation
+    transaction[AnimationOverride.self] = AnimationOverride(original: original, applied: animation)
+    transaction.animation = animation
+}
+
+private struct AsyncContentAnimationsModifier: ViewModifier {
+    let phase: Animation?
+    let update: Animation?
+    @State private var coordinator = AsyncContentAnimationCoordinator()
+
+    func body(content: Content) -> some View {
+        let revisions = coordinator.revisions
+        let enabled = phase != nil || update != nil
+        // Transactions flow from the outside in. If both revisions change before this
+        // render, the phase choice takes precedence regardless of the order of writes.
+        content
+            .environment(\.ensembleAnimations, enabled
+                ? AsyncContentAnimations(coordinator: coordinator, revisions: revisions)
+                : nil)
+            .transaction(value: revisions.phase) { transaction in
+                applyAsyncContentAnimation(phase, to: &transaction)
+            }
+            .transaction(value: revisions.content) { transaction in
+                applyAsyncContentAnimation(update, to: &transaction)
+            }
+            .transaction { transaction in
+                if let parent = transaction[AnimationOverride.self] {
+                    if transaction.animation == parent.applied { transaction.animation = parent.original }
+                    transaction[AnimationOverride.self] = nil
+                }
+            }
     }
 }
 
@@ -49,13 +113,16 @@ extension View {
     /// Configures separate animations for changes of presentation and updates to visible content.
     ///
     /// Apply this modifier to the enclosing `List` for native row insertions, removals and moves.
-    /// For other layouts, apply it to an ``AsyncContent`` or an ancestor. The nearest configuration
-    /// replaces both inherited choices. A `nil` choice preserves the caller's animation.
+    /// Changes rendered together share the container's animation, including sibling updates.
+    /// If both choices request motion, `phase` takes precedence. A `nil` choice makes no request,
+    /// so the caller or another section can still animate the update.
     ///
-    /// The initial presentation receives no animation from Ensemble. Retained and latest values
-    /// share content identity. A refresh that reorders retained rows uses `content`, even when
-    /// loading and success arrive together. A change of presentation takes priority over a value
-    /// update in the same snapshot. No whole-value comparison is required.
+    /// For independent animations outside a list, apply the modifier to each ``AsyncContent``.
+    /// The nearest configuration replaces both inherited choices.
+    ///
+    /// Ensemble supplies no animation on first render. Retained and latest values share identity.
+    /// Starting a refresh with retained rows makes no request. A new value that reorders those
+    /// rows uses `content`, even when loading and success arrive together.
     ///
     /// - Parameters:
     ///   - phase: The animation for switching between hidden, placeholder, real content and failure.
@@ -65,10 +132,7 @@ extension View {
         phase: Animation? = nil,
         content: Animation? = nil
     ) -> some View {
-        environment(\.ensembleAnimations, AsyncContentAnimations(phase: phase, content: content))
-            .transaction { transaction in
-                applyAsyncContentAnimation(transaction.asyncContentAnimation, to: &transaction)
-            }
+        modifier(AsyncContentAnimationsModifier(phase: phase, update: content))
     }
 
     /// Sets the insertion and removal transition for descendant ``AsyncContent`` presentations.

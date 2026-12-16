@@ -134,17 +134,26 @@ struct AsyncContentTests {
         #expect(observation.cycles == 0)
     }
 
-    @Test("Updating presentation alone does not register an observation dependency")
-    func writesDoNotObservePresentation() {
+    @Test("Presentation writes do not register observation dependencies", arguments: [false, true])
+    func writesDoNotObservePresentation(animated: Bool) {
         let data = ViewData(.available(1))
+        let adapter = AsyncContentObservation()
+        adapter.bind(
+            to: .value(data),
+            selection: animated ? AsyncContentAnimationSelection(
+                AsyncContentAnimationCoordinator(), shown: .content, placeholder: 0, failure: .retainedOrFailure
+            ) : nil
+        )
         let observation = ObservationCounter()
-        observation.track {
-            data.set(2)
-            let token = data.beginLoading()
-            data.finishLoading(token)
-            data.reset()
+        withExtendedLifetime(adapter) {
+            observation.track {
+                data.set(2)
+                let token = data.beginLoading()
+                data.finishLoading(token)
+                data.reset()
+            }
+            data.set(3)
         }
-        data.set(3)
         #expect(observation.cycles == 0)
     }
 
@@ -204,17 +213,17 @@ struct AsyncContentTests {
     }
 
     @Test("The animation reader distinguishes a successful nil from an unwrapped nil")
-    func animationProjection() throws {
+    func animationProjection() {
         let data = ViewData<Int?>(.available(nil))
         let direct = AsyncContentData.value(data).makeAnimationReader()
         let unwrapped = AsyncContentData.optionalValue(data).makeAnimationReader()
-        let animations = AsyncContentAnimations(phase: .default, content: .linear)
-        let retained = try #require(AsyncContentAnimationSelection(
-            animations, shown: .content, placeholder: 0, failure: .retainedOrFailure
-        ))
-        let replacing = try #require(AsyncContentAnimationSelection(
-            animations, shown: .content, placeholder: 0, failure: .failureContent
-        ))
+        let coordinator = AsyncContentAnimationCoordinator()
+        let retained = AsyncContentAnimationSelection(
+            coordinator, shown: .content, placeholder: 0, failure: .retainedOrFailure
+        )
+        let replacing = AsyncContentAnimationSelection(
+            coordinator, shown: .content, placeholder: 0, failure: .failureContent
+        )
 
         #expect(direct(retained) == .content)
         #expect(unwrapped(retained) == .hidden)
@@ -236,6 +245,7 @@ struct AsyncContentTests {
         let observation = AsyncContentObservation()
         weak var weakData: ViewData<Payload>?
         weak var weakPlaceholder: Payload?
+        let coordinator = AsyncContentAnimationCoordinator()
         do {
             let data = ViewData<Payload>()
             let placeholder = Payload()
@@ -244,7 +254,7 @@ struct AsyncContentTests {
             observation.bind(
                 to: .value(data),
                 selection: AsyncContentAnimationSelection(
-                    .init(phase: .default, content: nil), shown: .placeholder,
+                    coordinator, shown: .placeholder,
                     placeholder: placeholder, failure: .retainedOrHidden
                 )
             )
@@ -252,7 +262,8 @@ struct AsyncContentTests {
         }
         #expect(weakData == nil)
         #expect(weakPlaceholder == nil)
-        #expect(observation.revision == 1)
+        #expect(observation.revision == 0)
+        #expect(coordinator.revisions.phase == 1)
     }
 
     @Test("AsyncContent resolves the current presentation")

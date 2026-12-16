@@ -151,9 +151,10 @@ struct AsyncContentPresentation<Value> {
 /// apply only to the content produced by this instance, whether that content is a row, section, or
 /// larger region composed by the app.
 ///
-/// Use `asyncContentAnimations(phase:content:)` on the enclosing list or this view to animate
-/// presentation changes and updates within visible content independently. Both default to the
-/// caller's transaction. An ancestor controls insertion or removal of the entire instance.
+/// Use `asyncContentAnimations(phase:content:)` on the enclosing list to animate section
+/// visibility and visible row updates. Simultaneous changes share the list's animation.
+/// Outside a list, apply it to this view for independent timing. An ancestor controls
+/// insertion or removal of the entire instance.
 ///
 /// Latest, retained and placeholder values share content identity by default. Apply
 /// `phaseTransition(_:)` to transition between placeholder, real content and failure views.
@@ -179,9 +180,12 @@ public struct AsyncContent<Value, Content: View, FailureContent: View>: View {
         let snapshot = presentation
         let _ = observation.bind(
             to: data,
-            selection: animations.flatMap {
+            selection: animations.map {
                 AsyncContentAnimationSelection(
-                    $0, shown: snapshot.rendering.kind, placeholder: placeholder, failure: failureRendering
+                    $0.coordinator,
+                    shown: snapshot.rendering.kind,
+                    placeholder: placeholder,
+                    failure: failureRendering
                 )
             }
         )
@@ -223,21 +227,18 @@ extension AsyncContent {
     }
 }
 
-func applyAsyncContentAnimation(
-    _ animation: Animation?,
-    to transaction: inout Transaction
-) {
-    guard let animation, !transaction.disablesAnimations else { return }
-    transaction.animation = animation
-}
-
-// The observable revision is forwarded at mutation time, before List performs its structural diff.
-// Rendering remains a direct snapshot read: no onChange feedback loop or mirrored rendering state.
+// Notify either the configured container or this view before List performs its structural diff.
+// Rendering always reads the current snapshot directly.
 @Observable
 final class AsyncContentObservation: ViewDataPresentationObserver {
     typealias AnimationReader = (AsyncContentAnimationSelection) -> AsyncContentRenderingKind
 
-    var revision: UInt = 0
+    @ObservationIgnored private var localRevision: UInt = 0
+    var revision: UInt {
+        access(keyPath: \.revision)
+        return localRevision
+    }
+
     @ObservationIgnored private weak var source: (any ViewDataPresentationSource)?
     @ObservationIgnored private var selection: AsyncContentAnimationSelection?
     @ObservationIgnored private var reader: AnimationReader?
@@ -265,43 +266,41 @@ final class AsyncContentObservation: ViewDataPresentationObserver {
     }
 
     func viewDataDidUpdate(phaseChanged: Bool, valueWritten: Bool) {
-        if phaseChanged || valueWritten, let selection, let reader,
-           let requested = selection.animation(for: reader(selection), phaseChanged: phaseChanged) {
-            withTransaction(\.asyncContentAnimation, requested) {
-                revision &+= 1
-            }
+        if let selection, let reader {
+            let change = phaseChanged || valueWritten
+                ? selection.change(for: reader(selection), valueWritten: valueWritten)
+                : .immediate
+            selection.coordinator.request(change)
         } else {
-            revision &+= 1
+            withMutation(keyPath: \.revision) { localRevision &+= 1 }
         }
     }
 }
 
 struct AsyncContentAnimationSelection {
-    let animations: AsyncContentAnimations
+    let coordinator: AsyncContentAnimationCoordinator
     let shown: AsyncContentRenderingKind
     let placeholder: Void?
     let failure: AsyncContentFailureRendering
 
-    init?<Value>(
-        _ animations: AsyncContentAnimations,
+    init<Value>(
+        _ coordinator: AsyncContentAnimationCoordinator,
         shown: AsyncContentRenderingKind,
         placeholder: Value?,
         failure: AsyncContentFailureRendering
     ) {
-        guard animations.phase != nil || animations.content != nil else { return nil }
-        self.animations = animations
+        self.coordinator = coordinator
         self.shown = shown
         // Only the presence of a placeholder affects which branch renders.
         self.placeholder = placeholder.map { _ in () }
         self.failure = failure
     }
 
-    func animation(for next: AsyncContentRenderingKind, phaseChanged: Bool) -> Animation? {
-        if shown != next { return animations.phase }
-        // List can use the first transaction when loading and success arrive in one turn.
-        // Prepare retained rows for changes and an empty or placeholder region for insertion.
-        if next == .content { return animations.content }
-        return phaseChanged ? animations.phase : nil
+    func change(
+        for next: AsyncContentRenderingKind, valueWritten: Bool
+    ) -> AsyncContentAnimationCoordinator.Change {
+        if shown != next { return .phase }
+        return next == .content && valueWritten ? .content : .immediate
     }
 }
 

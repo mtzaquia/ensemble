@@ -31,7 +31,7 @@ import AppKit
 struct AsyncContentAnimationTests {
     @Test("Phase animation is local, leaves initial rendering alone, and does not animate visible content updates")
     func phaseAnimationIsScoped() async throws {
-        let fixture = AnimationFixture(phaseAnimation: .snappy)
+        let fixture = AnimationFixture(phaseAnimation: .snappy, ancestorAnimation: nil)
         let host = makeHost(fixture)
         try await render(host) { fixture.primary.contains(0) }
         #expect(fixture.primary.animation(for: 0) == nil)
@@ -64,6 +64,51 @@ struct AsyncContentAnimationTests {
         }
         #expect(fixture.primary.animation(for: 44, tag: "retained") == nil)
         #expect(fixture.secondary.animation(for: 44, tag: "retained") == nil)
+    }
+
+    @Test("A shared container resolves simultaneous changes in either order", arguments: [false, true], [false, true])
+    func sharedContainer(phaseFirst: Bool, animatePhase: Bool) async throws {
+        let first = ViewData<Int>()
+        let second = ViewData(.available(10))
+        let firstProbe = AnimationProbe()
+        let secondProbe = AnimationProbe()
+        let host = makeHost(
+            VStack {
+                AsyncContent(first, placeholder: .value(0)) { value, _ in
+                    ProbeView(value: value, probe: firstProbe)
+                }
+                AsyncContent(second) { value, _ in
+                    ProbeView(value: value, probe: secondProbe)
+                }
+            }
+            .asyncContentAnimations(phase: animatePhase ? .linear : nil, content: .snappy)
+        )
+        try await render(host) { firstProbe.contains(0) && secondProbe.contains(10) }
+        if phaseFirst { first.set(1) }
+        second.set(11)
+        if !phaseFirst { first.set(1) }
+        try await render(host) { firstProbe.contains(1) && secondProbe.contains(11) }
+        let expected: Animation = animatePhase ? .linear : .snappy
+        #expect(firstProbe.animation(for: 1) == expected)
+        #expect(secondProbe.animation(for: 11) == expected)
+
+        second.set(12)
+        try await render(host) { secondProbe.contains(12) }
+        #expect(secondProbe.animation(for: 12) == .snappy)
+    }
+
+    @Test("A phase request animates a simultaneous sibling update in the same container")
+    func simultaneousSibling() async throws {
+        let fixture = AnimationFixture(phaseAnimation: .snappy, ancestorAnimation: .linear)
+        let host = makeHost(fixture)
+        try await render(host) { fixture.inherited.contains(0) && fixture.siblingProbe.contains(0) }
+        fixture.data.set(42)
+        fixture.sibling.set(7)
+        try await render(host) { fixture.inherited.contains(42) && fixture.siblingProbe.contains(7) }
+        #expect(fixture.inherited.animation(for: 42) == .linear)
+        #expect(fixture.siblingProbe.animation(for: 7) == .linear)
+        #expect(fixture.primary.animation(for: 42) == .snappy)
+        #expect(fixture.secondary.animation(for: 42) == nil)
     }
 
     @Test("Nil phase animation leaves placeholder replacement unanimated")
@@ -101,6 +146,25 @@ struct AsyncContentAnimationTests {
         if fail { data.fail(AnimationError.expected) } else { data.set([4]) }
         let didAnimate = try await observeMovement(host, marker: marker, from: before)
         #expect(didAnimate == animated)
+    }
+
+    @Test("A List directly inside NavigationStack animates a same-turn load and a reset")
+    func navigationList() async throws {
+        let data = ViewData<[Int]>()
+        let marker = ListMovementProbe()
+        let host = makeHost(NavigationStack {
+            ListAnimationFixture(data: data, marker: marker, animation: .default)
+        })
+        let window = show(host)
+        defer { window.orderOut(nil) }
+        try await render(host) { marker.view != nil }
+        try await Task.sleep(for: .milliseconds(100))
+        let empty = try #require(marker.position)
+        await data.load { [1, 2] }
+        #expect(try await observeMovement(host, marker: marker, from: empty))
+        let full = try #require(marker.position)
+        data.reset()
+        #expect(try await observeMovement(host, marker: marker, from: full))
     }
 
     @Test("Same-phase List updates inherit the caller animation instead of the phase animation")
