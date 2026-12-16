@@ -92,6 +92,37 @@ struct SourceTests {
         #expect(model.refreshable.phase.kind == .failure)
     }
 
+    @Test("A newer load that cancels or fails keeps the older result obsolete", arguments: [false, true])
+    func supersededLoad(cancelNewer: Bool) async {
+        let data = ViewData(.available(7))
+        await data.load {
+            await data.load {
+                if cancelNewer { throw CancellationError() }
+                throw FetchError.offline
+            }
+            return 99
+        }
+        #expect(data.phase.kind == (cancelNewer ? .success : .failure))
+        #expect(data.latestValue == .available(7))
+    }
+
+    @Test("A silent refresh supersedes a pending load and still allows a later load")
+    func refreshDuringLoad() async {
+        let model = Feed()
+        defer { withExtendedLifetime(model) {} }
+        let data = model.refreshable
+        await data.load {
+            await data.reload()
+            return 99
+        }
+        #expect(model.refreshReasons == [.automatic])
+        #expect(data.phase.kind == .success)
+        #expect(data.latestValue == .available(7))
+
+        await data.load { 42 }
+        #expect(data.latestValue == .available(42))
+    }
+
     @Test("An already cancelled caller skips a one-shot operation")
     func cancelledLoad() async {
         let data = ViewData<Int>(.available(7))

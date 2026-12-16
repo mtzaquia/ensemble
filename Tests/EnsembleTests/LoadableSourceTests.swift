@@ -405,12 +405,14 @@ struct LoadableSourceTests {
         await data.reload()
         let observation = AsyncContentObservation()
         observation.bind(to: .value(data))
-        let token = data.beginLoading()
-        let baseline = observation.revision
-        try await observeChange(in: data) {
-            model.source.send(.available(7), error: Offline())
+        var baseline = observation.revision
+        await data.load {
+            baseline = observation.revision
+            try await observeChange(in: data) {
+                model.source.send(.available(7), error: Offline())
+            }
+            return 99
         }
-        data.finishLoading(token)
         #expect(observation.revision == baseline + 1)
         #expect(data.latestValue == .available(7))
         #expect(data.phase.kind == .failure)

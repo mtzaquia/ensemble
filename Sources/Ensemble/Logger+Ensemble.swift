@@ -90,6 +90,7 @@ enum EnsembleLogEvent {
     case loadSucceeded(destination: ObjectIdentifier)
     case loadFailed(destination: ObjectIdentifier, error: any Error)
     case loadCancelled(destination: ObjectIdentifier)
+    case loadSuperseded(destination: ObjectIdentifier)
     case sourceInstalled(source: EnsembleLogSource)
     case connectionScheduled(source: EnsembleLogSource, reason: EnsembleConnectionReason)
     case bindingStarted(source: EnsembleLogSource, generation: UInt, reason: EnsembleConnectionReason, reload: EnsembleReloadMode)
@@ -123,6 +124,8 @@ enum EnsembleLogEvent {
             "[load] ✗ failed | destination=\(destination) error=\(error)"
         case .loadCancelled(let destination):
             "[load] • cancelled | destination=\(destination)"
+        case .loadSuperseded(let destination):
+            "[load] • superseded | destination=\(destination)"
         case .sourceInstalled(let source):
             "[bind] • installed | \(source.fields) state=dormant"
         case .connectionScheduled(let source, let reason):

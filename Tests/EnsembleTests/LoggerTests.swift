@@ -35,6 +35,7 @@ struct LoggerTests {
             (.loadSucceeded(destination: source.destination), .normal),
             (.loadFailed(destination: source.destination, error: TestError.expected), .normal),
             (.loadCancelled(destination: source.destination), .normal),
+            (.loadSuperseded(destination: source.destination), .normal),
             (.sourceInstalled(source: source), .trace),
             (.connectionScheduled(source: source, reason: .connect), .trace),
             (.bindingStarted(source: source, generation: 1, reason: .connect, reload: .refresh), .normal),
@@ -67,6 +68,7 @@ struct LoggerTests {
         let source = EnsembleLogSource(declaration: "Wallet.sections", destination: ObjectIdentifier(data))
         let fields = "source=\"Wallet.sections\" destination=\(source.destination)"
         let events: [(EnsembleLogEvent, String)] = [
+            (.loadSuperseded(destination: source.destination), "[load] • superseded | destination=\(source.destination)"),
             (.sourceInstalled(source: source), "[bind] • installed | \(fields) state=dormant"),
             (.connectionScheduled(source: source, reason: .render), "[bind] ⏳ scheduled | \(fields) reason=render"),
             (.bindingStarted(source: source, generation: 2, reason: .identityChanged, reload: .refresh),

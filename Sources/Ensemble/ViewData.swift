@@ -67,8 +67,8 @@ extension ViewDataAvailability: Sendable where Value: Sendable {}
 /// `@ViewDataSource` declares a source that connects through `AsyncContent` or ``connect()`` and
 /// lives with its model. An optional identity key path controls automatic rebinding.
 ///
-/// ``reset()`` clears presentation state without cancelling work. A later accepted update from a
-/// load or binding can supply another value.
+/// ``reset()`` clears presentation state and discards pending one-shot results. A new load
+/// or a later source update can supply another value.
 ///
 /// `ViewData` and its mutations are main actor-isolated.
 @Observable
@@ -225,9 +225,9 @@ public final class ViewData<Value> {
 
     /// Removes the latest value and returns the presentation to ``Phase/empty``.
     ///
-    /// Resetting presentation state does not cancel an active load or binding. A later accepted
-    /// update can replace the empty state. The source remains connected for its model's lifetime.
-    /// Cancel the task awaiting ``load(_:)`` to stop a one-shot load.
+    /// Pending ``load(_:)`` operations keep running, but their values and errors are ignored.
+    /// Cancel the caller's task to request cancellation of the operation. A connected source
+    /// stays subscribed and can publish a new update after reset.
     public func reset() {
         replace(value: .unavailable, error: nil)
     }

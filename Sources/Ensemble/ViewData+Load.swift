@@ -21,19 +21,22 @@
 //
 
 extension ViewData {
-    /// Performs one throwing asynchronous operation and applies its result to presentation state.
+    /// Performs a one-shot operation and publishes its outcome only while its load is current.
     ///
     /// If the caller is already cancelled, this method leaves presentation unchanged and skips
-    /// `operation`. Otherwise, loading begins before the operation runs. A returned value becomes
-    /// the latest successful value. A thrown error enters failure and preserves the latest value.
+    /// `operation`. Otherwise, loading begins before the operation runs. A success replaces
+    /// the latest value. A failure preserves it and presents the error.
+    ///
+    /// A newer load, a published source update, or ``reset()`` supersedes this load. Its value
+    /// or error is then ignored, even if the newer load is later cancelled. Superseding a load
+    /// leaves its operation running in the caller's task.
     ///
     /// If the caller cancels during loading or the operation throws `CancellationError`, the
     /// load discards its result. It restores the previous outcome only if its loading transition
     /// is still current. An operation that ignores cancellation can keep running until it returns.
     ///
-    /// A load does not cancel or replace a binding for the same destination. Load completions and
-    /// bound results are accepted in arrival order. The load follows the lifetime of the caller's
-    /// task and does not install a retry action.
+    /// The operation leaves any source subscription and retry action intact. It does not
+    /// install a retry action of its own.
     ///
     /// - Parameter operation: The one-shot asynchronous operation to perform.
     public func load(_ operation: () async throws -> Value) async {
@@ -41,18 +44,31 @@ extension ViewData {
         let identifier = ObjectIdentifier(self)
         ensembleLog.ensembleDebug(.loadStarted(destination: identifier))
         let loadingToken = beginLoading()
+        let result: Result<Value, any Error>
 
         do {
             // A synchronous presentation observer can cancel the caller during beginLoading().
             try Task.checkCancellation()
             let value = try await operation()
             try Task.checkCancellation()
-            set(value)
-            ensembleLog.ensembleDebug(.loadSucceeded(destination: identifier))
+            result = .success(value)
         } catch where error is CancellationError || Task.isCancelled {
             finishLoading(loadingToken)
             ensembleLog.ensembleDebug(.loadCancelled(destination: identifier))
+            return
         } catch {
+            result = .failure(error)
+        }
+
+        guard untrackedPresentation.loadingToken == loadingToken else {
+            ensembleLog.ensembleDebug(.loadSuperseded(destination: identifier))
+            return
+        }
+        switch result {
+        case .success(let value):
+            set(value)
+            ensembleLog.ensembleDebug(.loadSucceeded(destination: identifier))
+        case .failure(let error):
             fail(error)
             ensembleLog.ensembleDebug(.loadFailed(destination: identifier, error: error))
         }

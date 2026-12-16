@@ -500,8 +500,8 @@ struct ViewDataTests {
         #expect(data.latestValue == .available(7))
     }
 
-    @Test("A cancelled load cannot publish a late value or error over a newer load", arguments: [false, true])
-    func cancelledOverlappingLoad(throwsError: Bool) async {
+    @Test("An older completion leaves the newer load in progress", arguments: [false, true], [false, true])
+    func olderFinishesFirst(cancelOlder: Bool, throwsError: Bool) async throws {
         let data = ViewData(.available(7))
         let (gate, release) = AsyncStream<Void>.makeStream()
         let older = Task {
@@ -511,11 +511,12 @@ struct ViewDataTests {
                 return 99
             }
         }
-        #expect(await eventually { data.isLoading })
+        defer { release.finish() }
+        try #require(await eventually { data.isLoading })
 
         await data.load {
             let revision = data.presentationRevision
-            older.cancel()
+            if cancelOlder { older.cancel() }
             release.finish()
             await older.value
             #expect(data.presentationRevision == revision)
@@ -526,22 +527,45 @@ struct ViewDataTests {
         #expect(data.latestValue == .available(42))
     }
 
-    @Test("Overlapping loads accept uncancelled results in completion order")
-    func overlappingLoadResults() async {
+    @Test("An older value or error cannot overwrite a newer success", arguments: [false, true])
+    func newerFinishesFirst(throwsError: Bool) async throws {
         let data = ViewData<Int>()
         let (gate, release) = AsyncStream<Void>.makeStream()
         let older = Task {
             await data.load {
                 for await _ in gate {}
+                if throwsError { throw TestError.expected }
                 return 1
             }
         }
-        #expect(await eventually { data.isLoading })
+        defer { release.finish() }
+        try #require(await eventually { data.isLoading })
         await data.load { 2 }
-        #expect(data.latestValue == .available(2))
+        let revision = data.presentationRevision
         release.finish()
         await older.value
-        #expect(data.latestValue == .available(1))
+        #expect(!older.isCancelled)
+        #expect(data.presentationRevision == revision)
+        #expect(data.isSuccessful)
+        #expect(data.latestValue == .available(2))
+    }
+
+    @Test("Reset discards an outstanding value or error without cancelling the operation", arguments: [false, true])
+    func resetDuringLoad(throwsError: Bool) async {
+        let data = ViewData(.available(7))
+        let observation = AsyncContentObservation()
+        observation.bind(to: .value(data))
+        var revision = observation.revision
+        await data.load {
+            data.reset()
+            revision = observation.revision
+            #expect(!Task.isCancelled)
+            if throwsError { throw TestError.expected }
+            return 42
+        }
+        #expect(observation.revision == revision)
+        #expect(data.isEmpty)
+        #expect(data.latestValue == .unavailable)
     }
 
     @Test("An operation can report cancellation without cancelling its caller")
@@ -553,44 +577,28 @@ struct ViewDataTests {
         #expect(data.latestValue == .available(7))
     }
 
-    @Test("A load and binding update the same destination in arrival order")
-    func loadAndBindingWorkInTandem() async {
-        let (source, sourceContinuation) =
-            AsyncStream<Result<Int, TestError>>.makeStream()
-        let (loadValues, loadContinuation) = AsyncStream<Int>.makeStream()
-
-        let dataFixture = SourceFixture<Int, _>(make: { source })
-        defer { withExtendedLifetime(dataFixture) {} }
-        let data = dataFixture.data
+    @Test("A stream update supersedes a one-shot load and keeps the binding active", arguments: [false, true])
+    func streamSupersedesLoad(streamFails: Bool) async throws {
+        let (source, events) = AsyncStream<Result<Int, TestError>>.makeStream()
+        let fixture = SourceFixture(.available(7), make: { source })
+        defer { withExtendedLifetime(fixture) {} }
+        let data = fixture.data
         data.connect()
-        #expect(await eventually { data.binding?.isConnected == true })
-        var loadStarted = false
-        let loadTask = Task {
-            await data.load {
-                loadStarted = true
-                for await value in loadValues {
-                    return value
-                }
-                throw TestError.expected
-            }
+        try #require(await eventually { data.binding?.isConnected == true })
+
+        await data.load {
+            events.yield(streamFails ? .failure(.expected) : .success(1))
+            #expect(await eventually { !data.isLoading })
+            if !streamFails { throw TestError.expected }
+            return 2
         }
-
-        #expect(await eventually { loadStarted })
-
-        sourceContinuation.yield(.success(1))
-        #expect(await eventually { data.isSuccessful && data.latestValue == .available(1) })
-
-        loadContinuation.yield(2)
-        loadContinuation.finish()
-        await loadTask.value
-        #expect(data.isSuccessful)
-        #expect(data.latestValue == .available(2))
+        #expect(data.phase.kind == (streamFails ? .failure : .success))
+        #expect(data.latestValue == .available(streamFails ? 7 : 1))
         #expect(data.retryAction != nil)
 
-        sourceContinuation.yield(.success(3))
+        events.yield(.success(3))
         #expect(await eventually { data.isSuccessful && data.latestValue == .available(3) })
-
-        sourceContinuation.finish()
+        events.finish()
     }
 
     @Test("A load presents failure while preserving the latest value")
