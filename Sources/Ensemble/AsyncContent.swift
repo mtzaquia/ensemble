@@ -176,6 +176,8 @@ public struct AsyncContent<Value, Content: View, FailureContent: View>: View {
     public var body: some View {
         // The environment changes for every section. Only pass this source's revision
         // into the renderer so unchanged sections can skip projection and binding.
+        let observation = observation
+        let _ = observation.revision
         AsyncContentRenderer(
             data: data,
             presentationRevision: data.untrackedRevision,
@@ -186,6 +188,10 @@ public struct AsyncContent<Value, Content: View, FailureContent: View>: View {
             content: content,
             failureContent: failureContent
         )
+        .modifier(PresentationFallback(
+            source: animations == nil ? nil : data.presentationSource,
+            observation: observation
+        ))
     }
 
     init(
@@ -200,6 +206,19 @@ public struct AsyncContent<Value, Content: View, FailureContent: View>: View {
         self.failureRendering = failureRendering
         self.content = content
         self.failureContent = failureContent
+    }
+}
+
+// Keep direct observation outside the renderer. A live environment delivers the change
+// during layout, before onChange runs. A host with a copied environment misses that pass.
+private struct PresentationFallback: ViewModifier {
+    let source: (any ViewDataPresentationSource)?
+    let observation: AsyncContentObservation
+
+    func body(content: Content) -> some View {
+        content.onChange(of: source?.presentationRevision) {
+            observation.deliverPendingUpdate()
+        }
     }
 }
 
@@ -224,11 +243,13 @@ final class AsyncContentObservation: ViewDataPresentationObserver {
     @ObservationIgnored private weak var source: (any ViewDataPresentationSource)?
     @ObservationIgnored private var selection: AsyncContentAnimationSelection?
     @ObservationIgnored private var reader: AnimationReader?
+    @ObservationIgnored private var pendingUpdate = false
 
     func bind<Value>(
         to data: AsyncContentData<Value>,
         selection: AsyncContentAnimationSelection? = nil
     ) {
+        pendingUpdate = false
         let source = data.presentationSource
         if self.source !== source {
             self.source?.removePresentationObserver(self)
@@ -252,10 +273,21 @@ final class AsyncContentObservation: ViewDataPresentationObserver {
             let change = phaseChanged || valueWritten
                 ? selection.change(for: reader(selection), valueWritten: valueWritten)
                 : .immediate
+            pendingUpdate = true
             selection.coordinator.request(change)
         } else {
-            withMutation(keyPath: \.revision) { localRevision &+= 1 }
+            invalidate()
         }
+    }
+
+    func deliverPendingUpdate() {
+        guard pendingUpdate else { return }
+        pendingUpdate = false
+        invalidate()
+    }
+
+    private func invalidate() {
+        withMutation(keyPath: \.revision) { localRevision &+= 1 }
     }
 }
 
@@ -300,7 +332,6 @@ private struct AsyncContentRenderer<Value, Content: View, FailureContent: View>:
 
     var body: some View {
         let _ = data.connect()
-        let _ = observation.revision
         let rendering = data.rendering(placeholder: placeholder, failureRendering: failureRendering)
         let _ = observation.bind(
             to: data,

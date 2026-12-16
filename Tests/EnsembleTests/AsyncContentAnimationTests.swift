@@ -325,6 +325,35 @@ struct AsyncContentAnimationTests {
         _ = Text("Region").padding().asyncContentAnimations(phase: .snappy)
     }
 
+    @Test("A separate host with a copied animation environment keeps receiving updates", arguments: [false, true])
+    func frozenEnvironment(initiallyHidden: Bool) async throws {
+        let capture = EnvironmentCapture()
+        let original = makeHost(capture.asyncContentAnimations(phase: .linear, content: .snappy))
+        try await render(original) { capture.values != nil }
+        let frozen = try #require(capture.values)
+        #expect(frozen.ensembleAnimations != nil)
+
+        let data = ViewData<Int>()
+        let probe = AnimationProbe()
+        let host = makeHost(
+            AsyncContent(data, placeholder: initiallyHidden ? .none : .value(0)) { value, _ in
+                ProbeView(value: value, probe: probe)
+            }
+            .environment(\.self, frozen)
+        )
+        host.layoutSubtreeIfNeeded()
+        if !initiallyHidden { try await render(host) { probe.lastValue == 0 } }
+        data.set(1)
+        try await render(host) { probe.lastValue == 1 }
+        data.set(2)
+        try await render(host) { probe.lastValue == 2 }
+        data.reset()
+        host.layoutSubtreeIfNeeded()
+        if !initiallyHidden { try await render(host) { probe.lastValue == 0 } }
+        data.set(3)
+        try await render(host) { probe.lastValue == 3 }
+    }
+
     @Test("Nested async content inherits configuration and animates its own phase independently")
     func nestedAsyncContent() async throws {
         let outer = ViewData(.available(1))
@@ -797,6 +826,21 @@ private struct AnimationFixture: View {
             }
         }
         .asyncContentAnimations(phase: ancestorAnimation)
+    }
+}
+
+private struct EnvironmentCapture: NSViewRepresentable {
+    final class Storage {
+        var values: EnvironmentValues?
+    }
+
+    private let storage = Storage()
+    var values: EnvironmentValues? { storage.values }
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        storage.values = context.environment
     }
 }
 

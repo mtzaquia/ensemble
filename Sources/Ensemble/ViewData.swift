@@ -36,6 +36,7 @@ protocol ViewDataPresentationObserver: AnyObject {
 }
 
 protocol ViewDataPresentationSource: AnyObject {
+    var presentationRevision: ViewDataPresentationRevision { get }
     func addPresentationObserver(_ observer: any ViewDataPresentationObserver)
     func removePresentationObserver(_ observer: any ViewDataPresentationObserver)
 }

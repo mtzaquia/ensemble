@@ -190,6 +190,34 @@ struct AsyncContentTests {
         #expect(observation.revision == 2)
     }
 
+    @Test("The fallback only delivers updates missed by the container")
+    func pendingPresentation() {
+        let data = ViewData(.available(1))
+        let observation = AsyncContentObservation()
+        let selection = AsyncContentAnimationSelection(
+            AsyncContentAnimationCoordinator(), shown: .content, placeholder: 0, failure: .retainedOrFailure
+        )
+        observation.bind(to: .value(data), selection: selection)
+        data.set(2)
+        // A normal render consumes the pending update before the fallback runs.
+        observation.bind(to: .value(data), selection: selection)
+        observation.deliverPendingUpdate()
+        #expect(observation.revision == 0)
+
+        // A copied environment can miss multiple writes before its next render.
+        data.set(3)
+        data.set(4)
+        observation.deliverPendingUpdate()
+        observation.deliverPendingUpdate()
+        #expect(observation.revision == 1)
+
+        data.reset()
+        let replacement = ViewData(.available(5))
+        observation.bind(to: .value(replacement), selection: selection)
+        observation.deliverPendingUpdate()
+        #expect(observation.revision == 1)
+    }
+
     @Test("Presentation observation does not retain its view adapter or data")
     func observationLifetime() {
         let observation = AsyncContentObservation()
