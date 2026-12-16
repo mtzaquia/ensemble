@@ -1,15 +1,16 @@
 # Moving from Ensemble 3.1
 
-Ensemble 4.0 is in development. Upgrading from [v3.1.0](https://github.com/mtzaquia/ensemble/tree/v3.1.0)
-requires source changes. Start by checking **what users see after a failed refresh**, even
-in views that still compile.
+Moving from [v3.1.0](https://github.com/mtzaquia/ensemble/tree/v3.1.0) to
+[4.0.0-beta.1](../README.md#install) requires source changes. Pin the beta and check
+that `Package.resolved` lists `4.0.0-beta.1` for `ensemble`. Start by checking
+**what users see after a failed refresh**, even in views that still compile.
 
 | Removed in 4.0 | Migration |
 | --- | --- |
 | `AsyncContentLoadingPolicy`, `AsyncContentFailurePolicy`, `AsyncContentFailureFallbackPolicy` and four initializers | Use [`placeholder:` and `retaining:`](presentation-policies.md#migrate-existing-calls). Update wrappers that expose these types too. |
 | `@ViewDataSource(make:)` with or without `id:` | Rename `make:` to `stream:`. Choose a [refresh policy](#update-source-declarations). Keep `initial:` and convert `receive:` to `map:`. |
 | `ViewDataLoadableSource` and `@ViewDataSource(updates:)` with or without `id:` | Rename `updates:` to `producer:`. Conform to [`ViewDataProducer`](source-backed-data.md#migrate-a-v31-producer) and move custom mapping into the producer. |
-| `ViewDataUpdate` and the corresponding `sink.receive` overload | Return `ViewDataChange` directly. Convert `.result(result)` to `ViewDataChange(result)`. |
+| `ViewDataSink` and `ViewDataUpdate` | Return one `ViewDataChange` or `nil` from `map:` or `viewDataChange(for:)`. Convert `.result(result)` to `ViewDataChange(result)`. |
 | `.phaseAnimation(_:)`, `latestValueRevision` and `ViewDataLatestValueRevision` | [Configure phase and content animation](#separate-visibility-from-content-updates) on the container. |
 
 The package still requires Swift tools 6.3, iOS 17 or macOS 14. The product is still
@@ -26,7 +27,7 @@ That call still compiles. When usable data remains, the content
 stays visible and the failure builder, including any retry button inside it, stays hidden.
 The error is still available through `data.phase`.
 
-| Situation | 3.1 | Current default |
+| Situation | 3.1 | 4.0 default |
 | --- | --- | --- |
 | First load fails, failure builder provided | Failure view | Failure view |
 | Refresh fails, usable data and failure builder | Failure view | Retained content |
@@ -121,7 +122,7 @@ A `.perform` action may throw to report a failure. A normal return without an up
 the preceding state, including any error. Publish a successful stream update to clear the error.
 A `producer:` declaration continues to use `viewDataLoad(_:)` without a refresh argument.
 
-| What you have | 3.1 | Current choice |
+| What you have | 3.1 | 4.0 |
 | --- | --- | --- |
 | A single async request | `ViewData.load(_:)` | Keep it |
 | A Swift `Result` stream | `make:` | Use `stream:` |
@@ -175,9 +176,11 @@ equal to the old one. To animate only changes to a specific field, animate that 
 ## Verify the upgrade
 
 1. Exercise a failed first load and a failed refresh with cached data. Check where retry appears.
-2. For a migrated producer, clear its cache between first read and connection. Confirm that
+2. For `unwrapping:`, turn off a conditional placeholder. Verify that the view stays hidden
+   during the first load and when refreshing a successful `nil`.
+3. For a migrated producer, clear its cache between first read and connection. Confirm that
    a snapshot with an error produces a single presentation change.
-3. Check section insertion and row reordering separately in the [sample app](../SampleApp/README.md#animated-reordering).
+4. Check section insertion and row reordering separately in the [sample app](../SampleApp/README.md#animated-reordering).
    Omit `UI_TESTING` when inspecting motion.
 
-The [public consumer tests](../Tests/EnsembleConsumerTests) exercise 4.0 declarations and defaults. See the [release notes](../CHANGELOG.md#unreleased) for the full change list.
+The [public consumer tests](../Tests/EnsembleConsumerTests) exercise 4.0 declarations and defaults. See the [release notes](../CHANGELOG.md#v400-beta1) for the full change list.

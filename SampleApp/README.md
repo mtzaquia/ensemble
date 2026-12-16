@@ -12,6 +12,10 @@ finite request. Cached refresh uses `refresh: .perform` to await work while obse
 
 ## Run a scenario
 
+The sample builds Ensemble from the parent directory. To try the beta, use the
+[`v4.0.0-beta.1` checkout](https://github.com/mtzaquia/ensemble/tree/v4.0.0-beta.1)
+so the sample and library come from the same revision.
+
 Open `SampleApp/SampleApp.xcodeproj` and run the `SampleApp` scheme on an iOS 17 or newer
 simulator. For a direct launch into one screen, pass:
 

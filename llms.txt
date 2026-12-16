@@ -4,7 +4,7 @@
 
 ## Match the app’s version
 
-- This checkout targets [4.0 (unreleased)](CHANGELOG.md#unreleased). Check the app’s `Package.resolved` or local checkout before suggesting APIs. For [v3.1.0](https://github.com/mtzaquia/ensemble/tree/v3.1.0#readme), use the guides at that tag.
+- These guides target [4.0.0-beta.1](CHANGELOG.md#v400-beta1). Check the app’s `Package.resolved` or local checkout before suggesting APIs. [Pin the beta](README.md#install) for new 4.0 integrations. For stable [v3.1.0](https://github.com/mtzaquia/ensemble/tree/v3.1.0#readme), use the guides at that tag.
 - [Migrate from 3.1](docs/migrating-from-3.1.md) before using these examples. Rename `make:` to `stream:`, replace `allowsReload:` with an explicit refresh policy and rename `updates:` to `producer:`. Replace `ViewDataLoadableSource` and `ViewDataUpdate`, the loading and failure policies, `.phaseAnimation(_:)` and `latestValueRevision`. A failure builder now stays hidden while usable content remains. Pass `retaining: .unlessFailure` to show it on every failure.
 
 ## Choose the smallest integration

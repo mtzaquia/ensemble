@@ -32,24 +32,28 @@ AsyncContent(viewModel.entries) { entries, _ in
 
 ## Install
 
-This checkout targets **Ensemble 4.0 (unreleased)**. It requires Swift 6.3 and supports
-iOS 17+ and macOS 14+. To try it from a sibling Swift package, use a local dependency.
+These guides cover [Ensemble 4.0.0-beta.1](CHANGELOG.md#v400-beta1). The beta requires
+Swift 6.3 or later and supports iOS 17+ and macOS 14+. For the stable release, use the
+[3.1 installation instructions and guides](https://github.com/mtzaquia/ensemble/tree/v3.1.0#readme).
+
+In Xcode, add `https://github.com/mtzaquia/ensemble.git` as a package dependency.
+Choose **Exact Version** and enter `4.0.0-beta.1`. In `Package.swift`, pin the same version.
 
 ```swift
 dependencies: [
-  .package(path: "../Ensemble"),
+  .package(url: "https://github.com/mtzaquia/ensemble.git", exact: "4.0.0-beta.1"),
 ]
 ```
 
-Add the `Ensemble` product to the app target and `import Ensemble`. Source properties use
-the `EnsembleMacros` compiler plugin. Approve Xcode’s macro trust prompt and configure
-macro trust for unattended builds.
+Add the `Ensemble` product to your target and `import Ensemble`. In a Swift package,
+use `.product(name: "Ensemble", package: "ensemble")` in the target’s dependencies.
+Source properties use the `EnsembleMacros` compiler plugin. Approve Xcode’s macro trust
+prompt and configure macro trust for unattended builds.
 
-For the published 3.1 release, use the [v3.1.0 installation instructions and guides](https://github.com/mtzaquia/ensemble/tree/v3.1.0#readme).
-In 4.0, rename `make:` to `stream:`, choose a `refresh:` policy and rename `updates:` to `producer:`.
-Check [Moving from Ensemble 3.1](docs/migrating-from-3.1.md) for removed APIs
-and changes to calls that still compile. **A failure builder now stays hidden after a failed
-refresh when usable content remains.**
+**Upgrading from 3.1?** Follow the [migration guide](docs/migrating-from-3.1.md) to
+update source declarations, placeholders and animations. Check failed refreshes even
+where the code still compiles. By default, `AsyncContent` keeps usable content visible
+and hides the failure builder, including its retry button.
 
 ## Five-minute start
 

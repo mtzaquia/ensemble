@@ -1,8 +1,11 @@
 # Getting started
 
+[Install Ensemble 4.0.0-beta.1](../README.md#install) before trying these examples.
+If your app uses 3.1, start with the [migration guide](migrating-from-3.1.md).
+
 Declare a source with `@ViewDataSource`, then read its `ViewData` from views or model logic.
-`AsyncContent` connects the source for its model’s lifetime and renders that state;
-no observation task or modifier is needed.
+`AsyncContent` connects the source for its model’s lifetime and renders that state.
+The `.resubscribe` example below starts on connection. It needs no separate observation task or startup reload.
 
 ## Declare presentation data
 
