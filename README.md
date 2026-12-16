@@ -32,16 +32,16 @@ AsyncContent(viewModel.entries) { entries, _ in
 
 ## Install
 
-These guides cover [Ensemble 4.0.0-beta.2](CHANGELOG.md#v400-beta2). The beta requires
+These guides cover [Ensemble 4.0.0-beta.3](CHANGELOG.md#v400-beta3). The beta requires
 Swift 6.3 or later and supports iOS 17+ and macOS 14+. For the stable release, use the
 [3.1 installation instructions and guides](https://github.com/mtzaquia/ensemble/tree/v3.1.0#readme).
 
 In Xcode, add `https://github.com/mtzaquia/ensemble.git` as a package dependency.
-Choose **Exact Version** and enter `4.0.0-beta.2`. In `Package.swift`, pin the same version.
+Choose **Exact Version** and enter `4.0.0-beta.3`. In `Package.swift`, pin the same version.
 
 ```swift
 dependencies: [
-  .package(url: "https://github.com/mtzaquia/ensemble.git", exact: "4.0.0-beta.2"),
+  .package(url: "https://github.com/mtzaquia/ensemble.git", exact: "4.0.0-beta.3"),
 ]
 ```
 

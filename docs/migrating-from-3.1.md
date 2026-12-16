@@ -1,8 +1,8 @@
 # Moving from Ensemble 3.1
 
 Moving from [v3.1.0](https://github.com/mtzaquia/ensemble/tree/v3.1.0) to
-[4.0.0-beta.2](../README.md#install) requires source changes. Pin the beta and check
-that `Package.resolved` lists `4.0.0-beta.2` for `ensemble`. Start by checking
+[4.0.0-beta.3](../README.md#install) requires source changes. Pin the beta and check
+that `Package.resolved` lists `4.0.0-beta.3` for `ensemble`. Start by checking
 **what users see after a failed refresh**, even in views that still compile.
 
 | Removed in 4.0 | Migration |
@@ -185,4 +185,4 @@ equal to the old one. To animate only changes to a specific field, animate that 
 4. Check section insertion and row reordering separately in the [sample app](../SampleApp/README.md#animated-reordering).
    Omit `UI_TESTING` when inspecting motion.
 
-The [public consumer tests](../Tests/EnsembleConsumerTests) exercise 4.0 declarations and defaults. See the [release notes](../CHANGELOG.md#v400-beta2) for the full change list.
+The [public consumer tests](../Tests/EnsembleConsumerTests) exercise 4.0 declarations and defaults. See the [release notes](../CHANGELOG.md) for the full change list.

@@ -269,6 +269,10 @@ For a detail inside a row, use SwiftUI's `.animation(.snappy, value: entry.isFav
 on the view that draws the detail. Use separate containers for independent structural
 animations. An ancestor that inserts or removes an entire `AsyncContent` controls that change.
 
+If a row presents a sheet, apply `.asyncContentAnimations(phase:content:)` inside the sheet
+to animate its content. A separate hosting controller that copies the list’s environment
+also keeps receiving data updates. Give it its own modifier to animate those changes.
+
 ### Choose a transition outside a list
 
 Apply the modifier to each card for independent animations. The nearest configuration

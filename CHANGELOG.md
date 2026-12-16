@@ -1,5 +1,14 @@
 # Release notes
 
+## v4.0.0-beta.3
+
+- Fixed `AsyncContent` getting stuck on an old value when a separate host copied an animated
+  container’s environment. The host now displays new values and responds to resets.
+  [Apply an animation modifier inside the host](docs/presentation-policies.md#animate-a-list)
+  to animate its updates.
+
+[Migration from 3.1](docs/migrating-from-3.1.md) · [Full changelog](https://github.com/mtzaquia/ensemble/compare/v3.1.0...v4.0.0-beta.3)
+
 ## v4.0.0-beta.2
 
 - Fixed skipped row animations in a `List` directly inside a `NavigationStack`. Apply
