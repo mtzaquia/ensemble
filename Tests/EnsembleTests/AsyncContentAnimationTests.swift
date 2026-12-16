@@ -442,6 +442,28 @@ struct AsyncContentAnimationTests {
         #expect(try await observeMovement(host, marker: marker, from: before) == phase)
     }
 
+    @Test("Republishing the same reference refreshes visible content")
+    func republishReference() async throws {
+        final class Item {
+            var count = 1
+        }
+
+        let item = Item()
+        let data = ViewData(.available(item))
+        let probe = AnimationProbe()
+        let host = makeHost(
+            AsyncContent(data) { item, _ in
+                ProbeView(value: item.count, probe: probe)
+            }
+            .asyncContentAnimations(content: .snappy)
+        )
+        try await render(host) { probe.contains(1) }
+        item.count = 2
+        data.set(item)
+        try await render(host) { probe.contains(2) }
+        #expect(probe.animation(for: 2) == .snappy)
+    }
+
     @Test("Animated observation follows a new source and live animation choices")
     func rebindAnimatedContent() async throws {
         let first = ViewData<Int?>()

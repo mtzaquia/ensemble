@@ -86,6 +86,13 @@ enum AsyncContentData<Value> {
         }
     }
 
+    var untrackedRevision: ViewDataPresentationRevision {
+        switch self {
+        case .value(let data): data.untrackedPresentation.revision
+        case .optionalValue(let data): data.untrackedPresentation.revision
+        }
+    }
+
     func connect() {
         switch self {
         case .value(let data): data.binding?.connect(reason: .render)
@@ -93,18 +100,18 @@ enum AsyncContentData<Value> {
         }
     }
 
-    func presentation(
+    func rendering(
         placeholder: Value?,
         failureRendering: AsyncContentFailureRendering
-    ) -> AsyncContentPresentation<Value> {
+    ) -> AsyncContentRendering<Value> {
         switch self {
         case .value(let data):
-            data.untrackedPresentation.asyncContentPresentation(
+            data.untrackedPresentation.asyncContentRendering(
                 placeholder: placeholder, failureRendering: failureRendering,
                 project: { .some($0) }
             )
         case .optionalValue(let data):
-            data.untrackedPresentation.asyncContentPresentation(
+            data.untrackedPresentation.asyncContentRendering(
                 placeholder: placeholder, failureRendering: failureRendering,
                 project: { $0 }
             )
@@ -118,26 +125,21 @@ enum AsyncContentData<Value> {
         case .value(let data):
             return { [weak data] selection in
                 guard let data else { return .hidden }
-                return data.untrackedPresentation.asyncContentPresentation(
+                return data.untrackedPresentation.asyncContentRendering(
                     placeholder: selection.placeholder, failureRendering: selection.failure,
                     project: { _ in () }
-                ).rendering.kind
+                ).kind
             }
         case .optionalValue(let data):
             return { [weak data] selection in
                 guard let data else { return .hidden }
-                return data.untrackedPresentation.asyncContentPresentation(
+                return data.untrackedPresentation.asyncContentRendering(
                     placeholder: selection.placeholder, failureRendering: selection.failure,
                     project: { $0.map { _ in () } }
-                ).rendering.kind
+                ).kind
             }
         }
     }
-}
-
-struct AsyncContentPresentation<Value> {
-    let rendering: AsyncContentRendering<Value>
-    let revision: ViewDataPresentationRevision
 }
 
 /// Renders a ``ViewData`` value according to view-local loading and failure policies.
@@ -167,33 +169,20 @@ public struct AsyncContent<Value, Content: View, FailureContent: View>: View {
     private let placeholder: Value?
     private let failureRendering: AsyncContentFailureRendering
     @Environment(\.ensembleAnimations) private var animations
-    @Environment(\.ensemblePhaseTransition) private var phaseTransition
     @State private var observation = AsyncContentObservation()
     private let content: (Value, AsyncContentSource) -> Content
     private let failureContent: (any Error, ViewDataRetryAction?) -> FailureContent
 
-    @ViewBuilder
     public var body: some View {
-        let _ = data.connect()
-        let observation = observation
-        let _ = observation.revision
-        let snapshot = presentation
-        let _ = observation.bind(
-            to: data,
-            selection: animations.map {
-                AsyncContentAnimationSelection(
-                    $0.coordinator,
-                    shown: snapshot.rendering.kind,
-                    placeholder: placeholder,
-                    failure: failureRendering
-                )
-            }
-        )
-
+        // The environment changes for every section. Only pass this source's revision
+        // into the renderer so unchanged sections can skip projection and binding.
         AsyncContentRenderer(
-            rendering: snapshot.rendering,
-            presentationRevision: snapshot.revision,
-            transition: phaseTransition,
+            data: data,
+            presentationRevision: data.untrackedRevision,
+            observation: observation,
+            coordinator: animations?.coordinator,
+            placeholder: placeholder,
+            failureRendering: failureRendering,
             content: content,
             failureContent: failureContent
         )
@@ -215,15 +204,8 @@ public struct AsyncContent<Value, Content: View, FailureContent: View>: View {
 }
 
 extension AsyncContent {
-    var presentation: AsyncContentPresentation<Value> {
-        data.presentation(
-            placeholder: placeholder,
-            failureRendering: failureRendering
-        )
-    }
-
     var rendering: AsyncContentRendering<Value> {
-        presentation.rendering
+        data.rendering(placeholder: placeholder, failureRendering: failureRendering)
     }
 }
 
@@ -305,15 +287,33 @@ struct AsyncContentAnimationSelection {
 }
 
 private struct AsyncContentRenderer<Value, Content: View, FailureContent: View>: View {
-    let rendering: AsyncContentRendering<Value>
-    // This concrete input distinguishes accepted presentation changes whose opaque rendering values
-    // cannot be compared structurally by SwiftUI.
+    let data: AsyncContentData<Value>
+    // SwiftUI compares this input even when the source reference stays the same.
     let presentationRevision: ViewDataPresentationRevision
-    let transition: AnyTransition?
+    let observation: AsyncContentObservation
+    let coordinator: AsyncContentAnimationCoordinator?
+    let placeholder: Value?
+    let failureRendering: AsyncContentFailureRendering
     let content: (Value, AsyncContentSource) -> Content
     let failureContent: (any Error, ViewDataRetryAction?) -> FailureContent
+    @Environment(\.ensemblePhaseTransition) private var transition
 
     var body: some View {
+        let _ = data.connect()
+        let _ = observation.revision
+        let rendering = data.rendering(placeholder: placeholder, failureRendering: failureRendering)
+        let _ = observation.bind(
+            to: data,
+            selection: coordinator.map {
+                AsyncContentAnimationSelection(
+                    $0,
+                    shown: rendering.kind,
+                    placeholder: placeholder,
+                    failure: failureRendering
+                )
+            }
+        )
+
         switch rendering {
         case .hidden:
             EmptyView()
@@ -341,34 +341,31 @@ private struct AsyncContentRenderer<Value, Content: View, FailureContent: View>:
 
 private extension ViewData.Presentation {
     // Specialize the presence-only projection at the call site. Animation readers need just
-    // the rendering kind, so the optimizer can discard the revision and projected payload.
+    // the rendering kind, so the optimizer can discard the projected payload.
     @inline(__always)
-    func asyncContentPresentation<Output>(
+    func asyncContentRendering<Output>(
         placeholder: Output?,
         failureRendering: AsyncContentFailureRendering,
         project: (Value) -> Output?
-    ) -> AsyncContentPresentation<Output> {
+    ) -> AsyncContentRendering<Output> {
         let projected: Output? = switch latestValue {
         case .unavailable: nil
         case .available(let value): project(value)
         }
-        let rendering: AsyncContentRendering<Output>
         if let error, failureRendering.showsFailure(hasValue: projected != nil) {
             // Keep a visible failure builder in place while retrying.
-            rendering = .failure(error, retryAction)
-        } else {
-            rendering = switch phase {
-            case .empty, .loading:
-                projected.map { .content($0, .retained) }
-                    ?? placeholder.map { .content($0, .placeholder) } ?? .hidden
-            case .success:
-                projected.map { .content($0, .latest) } ?? .hidden
-            case .failure:
-                failureRendering == .hidden
-                    ? .hidden
-                    : projected.map { .content($0, .retained) } ?? .hidden
-            }
+            return .failure(error, retryAction)
         }
-        return AsyncContentPresentation(rendering: rendering, revision: revision)
+        return switch phase {
+        case .empty, .loading:
+            projected.map { .content($0, .retained) }
+                ?? placeholder.map { .content($0, .placeholder) } ?? .hidden
+        case .success:
+            projected.map { .content($0, .latest) } ?? .hidden
+        case .failure:
+            failureRendering == .hidden
+                ? .hidden
+                : projected.map { .content($0, .retained) } ?? .hidden
+        }
     }
 }
