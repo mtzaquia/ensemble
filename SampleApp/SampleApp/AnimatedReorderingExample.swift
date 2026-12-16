@@ -28,7 +28,6 @@ struct AnimatedReorderingExample: View {
     @State private var viewModel = AnimatedReorderingViewModel()
     @State private var animatesContent = true
     @State private var animatesPhases = false
-    @State private var hidesRows = false
 
     var body: some View {
         List {
@@ -57,7 +56,6 @@ struct AnimatedReorderingExample: View {
                     .accessibilityIdentifier(SampleAppAccessibility.animatedReorderingPhaseAnimation)
 
                 Button("Replay placeholder loading") {
-                    hidesRows = false
                     viewModel.replayLoading()
                 }
                 .disabled(viewModel.entries.phase.kind == .loading)
@@ -68,18 +66,16 @@ struct AnimatedReorderingExample: View {
                 }
                 .accessibilityIdentifier(SampleAppAccessibility.animatedReorderingReverse)
 
-                Button(hidesRows ? "Rows are hidden" : "Hide rows") {
-                    hidesRows = true
+                Button(viewModel.rowsHidden ? "Rows are hidden" : "Hide rows") {
                     viewModel.hideRows()
                 }
-                .disabled(hidesRows)
+                .disabled(viewModel.rowsHidden)
                 .accessibilityIdentifier(SampleAppAccessibility.animatedReorderingHide)
 
                 Button("Restore rows") {
-                    hidesRows = false
                     viewModel.restoreRows()
                 }
-                .disabled(hidesRows == false)
+                .disabled(!viewModel.rowsHidden)
                 .accessibilityIdentifier(SampleAppAccessibility.animatedReorderingRestore)
             }
 
@@ -119,10 +115,8 @@ struct AnimatedReorderingExample: View {
 
     @ViewBuilder
     private var entriesPresentation: some View {
-        AsyncContent(viewModel.entries, placeholder: .value(SampleEntry.placeholders)) { entries, source in
-            if !hidesRows || source == .latest {
-                rowsSection(entries: entries, source: source)
-            }
+        AsyncContent(unwrapping: viewModel.entries, placeholder: .value(SampleEntry.placeholders)) { entries, source in
+            rowsSection(entries: entries, source: source)
         }
     }
 
@@ -150,10 +144,15 @@ struct AnimatedReorderingExample: View {
 
 @Observable
 private final class AnimatedReorderingViewModel {
-    let entries = ViewData<[SampleEntry]>()
+    let entries = ViewData<[SampleEntry]?>()
+
+    var rowsHidden: Bool {
+        if case .available(nil) = entries.latestValue { return true }
+        return false
+    }
+
     private(set) var siblingRevision = 0
 
-    @ObservationIgnored private var showsUpdatedEntries = false
     @ObservationIgnored private var didStart = false
 
     func start() async {
@@ -183,20 +182,23 @@ private final class AnimatedReorderingViewModel {
 
     func updateBoth() {
         siblingRevision += 1
-        showsUpdatedEntries.toggle()
-        let nextEntries = showsUpdatedEntries ? Self.updatedEntries : Self.originalEntries
-        load(nextEntries)
+        if case .available(let rows?) = entries.latestValue,
+           rows.first?.id == Self.updatedEntries.first?.id {
+            load(Self.originalEntries)
+        } else {
+            load(Self.updatedEntries)
+        }
     }
 
     func hideRows() {
-        entries.reset()
+        load(nil)
     }
 
     func restoreRows() {
         load(Self.originalEntries)
     }
 
-    private func load(_ value: [SampleEntry]) {
+    private func load(_ value: [SampleEntry]?) {
         Task { @MainActor [weak self] in
             guard let self else { return }
             await self.entries.load { value }

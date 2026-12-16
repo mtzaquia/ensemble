@@ -94,6 +94,11 @@ Open **Animated reordering** without `UI_TESTING` to observe motion. The list us
    changes** off and on. The row setting stays independent.
 4. Watch the sibling counter update alongside the rows. It has no local animation.
 
+**Hide rows** loads a successful `nil`. With `unwrapping:` this hides the section, so
+**Restore rows** changes the presentation. An empty array would keep the content visible.
+The list shares one animation across simultaneous changes. When both choices request
+motion, phase takes precedence.
+
 The independent sections screen applies `.asyncContentAnimations(phase: .default)` once to the
 list. UI tests check final state. Hosted SwiftUI tests also sample native row movement.
 See [animation patterns](../docs/presentation-policies.md#own-animation-at-the-right-boundary)
