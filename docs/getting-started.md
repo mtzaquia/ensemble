@@ -1,6 +1,6 @@
 # Getting started
 
-[Install Ensemble 4.0.0-beta.1](../README.md#install) before trying these examples.
+[Install Ensemble 4.0.0-beta.2](../README.md#install) before trying these examples.
 If your app uses 3.1, start with the [migration guide](migrating-from-3.1.md).
 
 Declare a source with `@ViewDataSource`, then read its `ViewData` from views or model logic.

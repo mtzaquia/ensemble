@@ -32,16 +32,16 @@ AsyncContent(viewModel.entries) { entries, _ in
 
 ## Install
 
-These guides cover [Ensemble 4.0.0-beta.1](CHANGELOG.md#v400-beta1). The beta requires
+These guides cover [Ensemble 4.0.0-beta.2](CHANGELOG.md#v400-beta2). The beta requires
 Swift 6.3 or later and supports iOS 17+ and macOS 14+. For the stable release, use the
 [3.1 installation instructions and guides](https://github.com/mtzaquia/ensemble/tree/v3.1.0#readme).
 
 In Xcode, add `https://github.com/mtzaquia/ensemble.git` as a package dependency.
-Choose **Exact Version** and enter `4.0.0-beta.1`. In `Package.swift`, pin the same version.
+Choose **Exact Version** and enter `4.0.0-beta.2`. In `Package.swift`, pin the same version.
 
 ```swift
 dependencies: [
-  .package(url: "https://github.com/mtzaquia/ensemble.git", exact: "4.0.0-beta.1"),
+  .package(url: "https://github.com/mtzaquia/ensemble.git", exact: "4.0.0-beta.2"),
 ]
 ```
 
@@ -225,9 +225,8 @@ Use `placeholder: enabled ? .value(rows) : .none` to choose at runtime, includin
 [`unwrapping:`](docs/presentation-policies.md#render-optional-values).
 Successful empty collections and successful optional `nil` remain distinct from unavailable data.
 Apply `.asyncContentAnimations(phase: .default, content: .default)`
-to a `List` to animate both section visibility and row updates. In the
-[unreleased checkout](CHANGELOG.md#unreleased), sections share one animation per list
-update. If both request motion, `phase` wins. Use `.animation(_:value:)` for details inside
+to a `List` to animate both section visibility and row updates. Sections share one
+animation per list update. If both request motion, `phase` wins. Use `.animation(_:value:)` for details inside
 a row. Outside lists, `.phaseTransition(.opacity)` gives the incoming and outgoing
 views a fade. See [animation patterns and migration](docs/presentation-policies.md#own-animation-at-the-right-boundary).
 

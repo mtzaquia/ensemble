@@ -4,7 +4,7 @@
 
 ## Match the app’s version
 
-- These guides target [4.0.0-beta.1](CHANGELOG.md#v400-beta1). Check the app’s `Package.resolved` or local checkout before suggesting APIs. [Pin the beta](README.md#install) for new 4.0 integrations. For stable [v3.1.0](https://github.com/mtzaquia/ensemble/tree/v3.1.0#readme), use the guides at that tag.
+- These guides target [4.0.0-beta.2](CHANGELOG.md#v400-beta2). Check the app’s `Package.resolved` or local checkout before suggesting APIs. [Pin the beta](README.md#install) for new 4.0 integrations. For stable [v3.1.0](https://github.com/mtzaquia/ensemble/tree/v3.1.0#readme), use the guides at that tag.
 - [Migrate from 3.1](docs/migrating-from-3.1.md) before using these examples. Rename `make:` to `stream:`, replace `allowsReload:` with an explicit refresh policy and rename `updates:` to `producer:`. Replace `ViewDataLoadableSource` and `ViewDataUpdate`, the loading and failure policies, `.phaseAnimation(_:)` and `latestValueRevision`. A failure builder now stays hidden while usable content remains. Pass `retaining: .unlessFailure` to show it on every failure.
 
 ## Choose the smallest integration
@@ -28,7 +28,7 @@
 ## Render and animate
 
 - [Presentation](docs/presentation-policies.md) — read `phase` for lifecycle and `latestValue` for availability. Empty collections and optional `nil` can be successes. Use `unwrapping:` to hide a successful nil. Both forms take `AsyncContentPlaceholder`. Use `placeholder: .value(rows)` or `placeholder: enabled ? .value(rows) : .none`. The default is `.none`. For a regular optional value, `.value(nil)` supplies a nil placeholder. Redact only `source == .placeholder`. Both retention choices keep usable values while refreshing.
-- [Lists](docs/presentation-policies.md#animate-a-list) — apply `.asyncContentAnimations(phase: .default, content: .default)` to the enclosing list. Phase controls presentation changes and content controls updates to visible rows. In the [unreleased checkout](CHANGELOG.md#unreleased), simultaneous changes share the list’s animation. Phase wins when both request motion. Use `.animation(_:value:)` inside rows for local details.
+- [Lists](docs/presentation-policies.md#animate-a-list) — apply `.asyncContentAnimations(phase: .default, content: .default)` to the enclosing list. Phase controls presentation changes and content controls updates to visible rows. Simultaneous changes share the list’s animation. Phase wins when both request motion. Use `.animation(_:value:)` inside rows for local details.
 - [Other layouts](docs/presentation-policies.md#choose-a-transition-outside-a-list) — use `.phaseTransition(.opacity)` for the effect. A transition’s own animation controls its timing. The nearest animation configuration replaces both inherited choices.
 
 ## Verify behavior

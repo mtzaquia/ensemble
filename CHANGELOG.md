@@ -1,12 +1,15 @@
 # Release notes
 
-## Unreleased
+## v4.0.0-beta.2
 
 - Fixed skipped row animations in a `List` directly inside a `NavigationStack`. Apply
   `.asyncContentAnimations(phase:content:)` once to the list. Simultaneous changes share
   one animation, with `phase` taking precedence when both request motion.
 - Starting a refresh with retained content no longer requests a content animation.
   A new value can still animate the visible rows.
+- Updating one animated section lets unchanged sections skip presentation work.
+
+[Migration from 3.1](docs/migrating-from-3.1.md) · [Full changelog](https://github.com/mtzaquia/ensemble/compare/v3.1.0...v4.0.0-beta.2)
 
 ## v4.0.0-beta.1
 
@@ -61,7 +64,7 @@ All 224 tests passed locally on Swift 6.4.4. Check motion on your target OS befo
 
 ### Migration notes
 
-- [Pin 4.0.0-beta.1](README.md#install) and follow [Moving from Ensemble 3.1](docs/migrating-from-3.1.md).
+- [Pin 4.0.0-beta.1](https://github.com/mtzaquia/ensemble/blob/v4.0.0-beta.1/README.md#install) and follow [Moving from Ensemble 3.1](docs/migrating-from-3.1.md).
   The package still requires Swift 6.3, iOS 17 or macOS 14.
 - Replace loading and failure policies with [`placeholder:` and `retaining:`](docs/presentation-policies.md#migrate-existing-calls).
   Pass `retaining: .unlessFailure` to replace cached content with the failure view.
