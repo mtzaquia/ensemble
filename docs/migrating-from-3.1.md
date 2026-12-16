@@ -164,8 +164,11 @@ over retained rows can change lifecycle without changing the visible presentatio
 | Animate row changes within visible content | `.asyncContentAnimations(content: .default)` |
 | Animate both | `.asyncContentAnimations(phase: .default, content: .default)` |
 
-An omitted choice preserves the caller’s animation. The nearest configuration replaces
-both choices. SwiftUI controls native list motion, so neighboring rows can still move.
+An omitted choice requests no animation. The caller or another section can still animate
+the list. In the [unreleased checkout](../CHANGELOG.md#unreleased), simultaneous changes
+share one animation. When both choices request motion, `phase` wins. Use SwiftUI’s
+`.animation(_:value:)` for details inside a row.
+
 Outside a list, use `.phaseTransition(.opacity)` to choose the effect. An animation attached
 to the transition controls that effect’s timing. See [timing and inheritance](presentation-policies.md#control-timing-and-inheritance).
 

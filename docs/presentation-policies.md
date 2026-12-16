@@ -219,21 +219,21 @@ successful result is retained.
 
 ## Own animation at the right boundary
 
-`asyncContentAnimations(phase:content:)` gives each `AsyncContent`
-two independent choices. Both default to `nil`. Ensemble supplies no animation on first render.
+Apply `asyncContentAnimations(phase:content:)` to the view that owns the layout.
+The two choices default to `nil`. Ensemble supplies no animation on first render.
 
 - **Phase** covers a switch between hidden, placeholder, real content and failure views.
   A successful `nil` from `unwrapping:` can remove visible content even though the data's
   lifecycle phase stays at `.success`.
-- **Content** covers updates while real content stays visible. Latest and retained values
-  share identity. A refresh that reorders retained rows uses the content animation. So can
-  animatable details that depend on the change between `.latest` and `.retained`.
+- **Content** covers a value written while real content stays visible. Latest and retained
+  values share identity. Starting a refresh with retained rows requests no animation.
+  A new value that reorders those rows uses the content animation.
 
 A single update that both supplies a value and changes the presentation uses the phase choice.
 For example, the first nonempty result replacing a placeholder uses phase. Inserting the first
 row into an already presented successful empty collection uses content.
 
-### Animate independent regions in a list
+### Animate a list
 
 Put the modifier on the `List` that lays out the rows. Give each row a stable ID across updates.
 
@@ -261,17 +261,18 @@ List {
 | Animate changes to rows in existing regions | `.asyncContentAnimations(content: .default)` |
 | Animate both | `.asyncContentAnimations(phase: .default, content: .default)` |
 
-The nearest modifier replaces **both** inherited choices. For example, to skip phase animation
-for Recent, keep the modifier on the list and add `.asyncContentAnimations(content: .default)`
-to the second `AsyncContent`. To clear both choices in a subtree, use `.asyncContentAnimations()`.
+The list shares one animation for changes SwiftUI renders together. If Pinned appears as
+Recent reorders, both can move even with only one choice enabled. If both request an
+animation, `phase` wins regardless of write order. SwiftUI controls native list timing.
 
-SwiftUI controls native list timing. Neighboring rows may move to make space. On macOS, a
-single native list can animate simultaneous changes in two sections even when only one requests
-motion. Use separate containers when strict isolation is essential. An ancestor that inserts or
-removes an entire `AsyncContent` instance controls that change itself.
+For a detail inside a row, use SwiftUI's `.animation(.snappy, value: entry.isFavorite)`
+on the view that draws the detail. Use separate containers for independent structural
+animations. An ancestor that inserts or removes an entire `AsyncContent` controls that change.
 
 ### Choose a transition outside a list
 
+Apply the modifier to each card for independent animations. The nearest configuration
+replaces both inherited choices. Use `.asyncContentAnimations()` to clear them for a subtree.
 Set the insertion and removal effect independently of the timing for changes within the card.
 
 ```swift
@@ -355,7 +356,9 @@ List {
 }
 ```
 
-The container remains mounted while each region resolves its own category and animation boundary.
+The list stays mounted while each region resolves its own presentation. Apply
+`.asyncContentAnimations(phase:content:)` to the list to animate structural changes across
+both sections.
 
 Keep a region's source badge in the same content builder when possible, as the Cached refresh
 sample does. Separate `AsyncContent` instances resolve their own policies; a badge describing

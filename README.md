@@ -225,8 +225,10 @@ Use `placeholder: enabled ? .value(rows) : .none` to choose at runtime, includin
 [`unwrapping:`](docs/presentation-policies.md#render-optional-values).
 Successful empty collections and successful optional `nil` remain distinct from unavailable data.
 Apply `.asyncContentAnimations(phase: .default, content: .default)`
-to a `List` to animate both section visibility and row updates. Omit either choice to leave
-it to the caller. Outside lists, `.phaseTransition(.opacity)` gives the incoming and outgoing
+to a `List` to animate both section visibility and row updates. In the
+[unreleased checkout](CHANGELOG.md#unreleased), sections share one animation per list
+update. If both request motion, `phase` wins. Use `.animation(_:value:)` for details inside
+a row. Outside lists, `.phaseTransition(.opacity)` gives the incoming and outgoing
 views a fade. See [animation patterns and migration](docs/presentation-policies.md#own-animation-at-the-right-boundary).
 
 ## Documentation

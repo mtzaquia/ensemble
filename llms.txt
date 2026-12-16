@@ -28,7 +28,7 @@
 ## Render and animate
 
 - [Presentation](docs/presentation-policies.md) — read `phase` for lifecycle and `latestValue` for availability. Empty collections and optional `nil` can be successes. Use `unwrapping:` to hide a successful nil. Both forms take `AsyncContentPlaceholder`. Use `placeholder: .value(rows)` or `placeholder: enabled ? .value(rows) : .none`. The default is `.none`. For a regular optional value, `.value(nil)` supplies a nil placeholder. Redact only `source == .placeholder`. Both retention choices keep usable values while refreshing.
-- [Lists](docs/presentation-policies.md#animate-independent-regions-in-a-list) — apply `.asyncContentAnimations(phase: .default, content: .default)` to the enclosing list. Phase controls presentation changes. Content controls changes such as reordering visible rows. Omit either to preserve the caller’s transaction.
+- [Lists](docs/presentation-policies.md#animate-a-list) — apply `.asyncContentAnimations(phase: .default, content: .default)` to the enclosing list. Phase controls presentation changes and content controls updates to visible rows. In the [unreleased checkout](CHANGELOG.md#unreleased), simultaneous changes share the list’s animation. Phase wins when both request motion. Use `.animation(_:value:)` inside rows for local details.
 - [Other layouts](docs/presentation-policies.md#choose-a-transition-outside-a-list) — use `.phaseTransition(.opacity)` for the effect. A transition’s own animation controls its timing. The nearest animation configuration replaces both inherited choices.
 
 ## Verify behavior

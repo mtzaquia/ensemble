@@ -1,5 +1,13 @@
 # Release notes
 
+## Unreleased
+
+- Fixed skipped row animations in a `List` directly inside a `NavigationStack`. Apply
+  `.asyncContentAnimations(phase:content:)` once to the list. Simultaneous changes share
+  one animation, with `phase` taking precedence when both request motion.
+- Starting a refresh with retained content no longer requests a content animation.
+  A new value can still animate the visible rows.
+
 ## v4.0.0-beta.1
 
 Ensemble 4.0 separates how data arrives, what stays visible during refresh and which changes animate.
