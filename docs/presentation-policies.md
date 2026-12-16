@@ -27,14 +27,14 @@ value and belongs in the content builder.
 
 ### Choose loading behavior
 
-Both retention choices keep renderable content
-visible during refresh. For a first load, omit the placeholder to show nothing or supply
-a value to render skeletons immediately.
+The `placeholder:` argument takes an `AsyncContentPlaceholder<Value>`. Omit it or pass
+`.none` to show nothing until there is content. Pass `.value(…)` to render skeletons
+immediately. Both retention choices keep usable content visible during refresh.
 
 ```swift
 AsyncContent(
   viewModel.entries,
-  placeholder: Entry.placeholders
+  placeholder: .value(Entry.placeholders)
 ) { entries, source in
   EntryRows(entries)
     .redacted(reason: source == .placeholder ? .placeholder : [])
@@ -56,7 +56,7 @@ successful data and can remain readable and interactive during refresh or recove
 ```swift
 AsyncContent(
   viewModel.entries,
-  placeholder: Entry.placeholders
+  placeholder: .value(Entry.placeholders)
 ) { entries, source in
   List {
     if entries.isEmpty {
@@ -81,7 +81,7 @@ A successfully loaded empty collection stays an empty state during refresh; it i
 show skeleton rows. With `unwrapping:`, a successful `nil` cannot supply content to the builder,
 so an explicit placeholder can still be used while loading. See [Render optional values](#render-optional-values).
 
-| Situation with `placeholder:` | Builder input |
+| Situation with `placeholder: .value(…)` | Builder input |
 | --- | --- |
 | Before the first result, including the first layout pass | Supplied placeholder, `.placeholder` |
 | Refresh with a previous successful value, for the entire request | Previous value, `.retained` |
@@ -134,7 +134,7 @@ Choose `.unlessFailure` when an error should replace the previous result.
 ```swift
 AsyncContent(
   viewModel.profile,
-  placeholder: Profile.placeholder,
+  placeholder: .value(Profile.placeholder),
   retaining: .unlessFailure
 ) { profile, source in
   ProfileCard(profile)
@@ -167,13 +167,14 @@ button on every failure. This applies to both regular and `unwrapping:` calls.
 Version 4.0 removes the `loading:` and `failure:` policy arguments. The trailing
 `failure:` view builder remains available.
 
-| v3.1 arguments | Arguments that preserve v3.1 behavior |
+| v3.1 arguments | 4.0 arguments |
 | --- | --- |
 | No policies or just `loading: .retained`, with a failure builder | `retaining: .unlessFailure` |
 | `loading: .retained` without a failure builder | Omit the argument |
-| `loading: .placeholder(value)` without a failure builder | `placeholder: value` |
-| `loading: .placeholder(value), failure: .retained` | `placeholder: value` |
-| `loading: .placeholder(value)` with a failure builder | `placeholder: value, retaining: .unlessFailure` |
+| `loading: .placeholder(value)` without a failure builder | `placeholder: .value(value)` |
+| `loading: enabled ? .placeholder(value) : .hidden` | `placeholder: enabled ? .value(value) : .none` controls the fallback. A retained value stays visible during refresh. |
+| `loading: .placeholder(value), failure: .retained` | `placeholder: .value(value)` |
+| `loading: .placeholder(value)` with a failure builder | `placeholder: .value(value), retaining: .unlessFailure` |
 | `failure: .retained` | `retaining: .always` |
 | `failure: .failureContent` with a builder or `failure: .hidden` without one | `retaining: .unlessFailure` |
 
@@ -183,16 +184,17 @@ the section in `if source == .latest` inside the content builder.
 
 ## Render optional values
 
-The standard initializer preserves the domain type. For `ViewData<Value?>`, its builder therefore
-receives `Value?`, including a successful `nil`.
+For `ViewData<Value?>`, the regular builder receives `Value?`, including a successful `nil`.
+Pass `placeholder: .value(nil)` to call that builder with `nil` and source `.placeholder`.
+Pass `.none` or omit the argument to skip the placeholder.
 
-Use `unwrapping:` to give the builder a non-optional value. You can omit either the placeholder
-or the failure builder, or both.
+Use `unwrapping:` to give the builder a non-optional value. Both forms let you choose
+the fallback at runtime with a single builder.
 
 ```swift
 AsyncContent(
   unwrapping: viewModel.profile,
-  placeholder: Profile.placeholder
+  placeholder: viewModel.isProfileEnabled ? .value(.placeholder) : .none
 ) { profile, source in
   ProfileCard(profile: profile, source: source)
 } failure: { error, _ in
@@ -200,10 +202,15 @@ AsyncContent(
 }
 ```
 
+The outer `.none` always disables the placeholder. For a builder that takes an enum
+such as `Status`, `.value(.none)` supplies `Status.none`. If the builder takes `Status?`,
+write `.value(Status.none)` to distinguish the domain case from `.value(nil)`.
+
 With the default `.always`, a failed refresh keeps the last non-`nil` profile visible if it
 is still the latest value. A successful `nil` clears the visible profile and leaves the phase
-at `.success`. The next refresh can show the placeholder. If that refresh fails, the failure
-builder appears because there is no profile to retain. Pass `retaining: .unlessFailure` to
+at `.success`. With the placeholder disabled, the card stays hidden during initial loading
+and each refresh after a successful `nil`. If that refresh fails, the failure builder appears
+because there is no profile to retain. Pass `retaining: .unlessFailure` to
 show the failure view even when a profile is available.
 
 Inspect `phase` for lifecycle and `latestValue` for successful-result availability.
@@ -268,7 +275,7 @@ removes an entire `AsyncContent` instance controls that change itself.
 Set the insertion and removal effect independently of the timing for changes within the card.
 
 ```swift
-AsyncContent(viewModel.profile, placeholder: Profile.placeholder) { profile, source in
+AsyncContent(viewModel.profile, placeholder: .value(Profile.placeholder)) { profile, source in
   ProfileCard(profile: profile, source: source)
 } failure: { error, _ in
   Text(error.localizedDescription)

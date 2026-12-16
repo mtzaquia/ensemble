@@ -42,11 +42,11 @@ Callbacks receive a weakly held owner. In an `@Observable` model, put `@Observat
 
 ## Render the data
 
-Pass `placeholder:` to show skeleton rows while waiting for the first result.
+Pass `placeholder: .value(…)` to show skeleton rows while waiting for the first result.
 
 ```swift
 List {
-  AsyncContent(viewModel.entries, placeholder: Entry.placeholders) { entries, source in
+  AsyncContent(viewModel.entries, placeholder: .value(Entry.placeholders)) { entries, source in
     ForEach(entries) { entry in
       Text(entry.title)
         .redacted(reason: source == .placeholder ? .placeholder : [])

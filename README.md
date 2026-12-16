@@ -216,7 +216,9 @@ See [Source-backed data and v3 migration](docs/source-backed-data.md).
 The `AsyncContent` initializers default to `retaining: .always`. Pass
 `retaining: .unlessFailure` to replace usable content with the failure view on a failed refresh.
 
-Pass `placeholder:` for skeletons and redact only `source == .placeholder`.
+Pass `placeholder: .value(rows)` for skeletons and redact only `source == .placeholder`.
+Use `placeholder: enabled ? .value(rows) : .none` to choose at runtime, including with
+[`unwrapping:`](docs/presentation-policies.md#render-optional-values).
 Successful empty collections and successful optional `nil` remain distinct from unavailable data.
 Apply `.asyncContentAnimations(phase: .default, content: .default)`
 to a `List` to animate both section visibility and row updates. Omit either choice to leave

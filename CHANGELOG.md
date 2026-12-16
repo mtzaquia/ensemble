@@ -39,6 +39,9 @@ for required edits and behavior changes in calls that still compile.
 
 ### Features and fixes
 
+- All four `AsyncContent` initializers take `AsyncContentPlaceholder`. Omit `placeholder:`
+  for `.none` or pass `.value(rows)`. Choose at runtime with `enabled ? .value(rows) : .none`.
+  For an optional payload, `.value(nil)` supplies a nil placeholder.
 - Swift 6 consumers can synthesize equality outside the main actor for models storing
   `ViewDataAvailability`, `ViewData.Phase.Kind`, `ViewDataLoadRequest`, `ViewDataReloadReason`,
   `AsyncContentSource`, `AsyncContentRetention` or `Ensemble.DebugLogLevel`. Existing

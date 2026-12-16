@@ -48,10 +48,13 @@ The same change applies to `unwrapping:`. A successful optional `nil` is a valid
 for the regular builder and leaves the unwrapping builder with no value to display.
 An empty array is usable in either case.
 
-For a skeleton, move
-`loading: .placeholder(rows)` to `placeholder: rows` and add `retaining: .unlessFailure` if
-the failure builder should replace cached rows. There is no direct equivalent for
-`loading: .hidden` during refresh. See the [policy migration table](presentation-policies.md#migrate-existing-calls).
+For a skeleton, change `loading: .placeholder(rows)` to `placeholder: .value(rows)`.
+Add `retaining: .unlessFailure` if the failure builder should replace cached rows.
+For both regular and `unwrapping:` calls, use `placeholder: enabled ? .value(rows) : .none`
+to choose the fallback at runtime. The 3.1 policy `loading: .hidden` also hid retained content.
+In 4.0, `.none` leaves usable content visible during refresh. Migrate an intentional
+`loading: .placeholder(nil)` on optional data to `placeholder: .value(nil)`.
+See the [policy migration table](presentation-policies.md#migrate-existing-calls).
 
 ### Loading and source fixes
 
