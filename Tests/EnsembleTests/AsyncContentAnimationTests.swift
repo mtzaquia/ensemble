@@ -268,7 +268,7 @@ struct AsyncContentAnimationTests {
         let probe = AnimationProbe()
         let host = makeHost(
             AsyncContent(outer) { _, _ in
-                AsyncContent(inner, placeholder: 0) { value, _ in
+                AsyncContent(inner, placeholder: .value(0)) { value, _ in
                     ProbeView(value: value, probe: probe)
                 }
             }
@@ -291,7 +291,7 @@ struct AsyncContentAnimationTests {
         let data = ViewData<Int>()
         let probe = AnimationProbe()
         let host = makeHost(
-            AsyncContent(data, placeholder: 0) { value, source in
+            AsyncContent(data, placeholder: .value(0)) { value, source in
                 ProbeView(value: value, tag: String(describing: source), probe: probe)
             }
             .asyncContentAnimations(phase: .easeInOut, content: .snappy)
@@ -321,11 +321,11 @@ struct AsyncContentAnimationTests {
         let secondary = AnimationProbe()
         let host = makeHost(
             VStack {
-                AsyncContent(data, placeholder: 0) { value, _ in
+                AsyncContent(data, placeholder: .value(0)) { value, _ in
                     ProbeView(value: value, probe: primary)
                 }
                 .asyncContentAnimations(phase: nil, content: .snappy)
-                AsyncContent(data, placeholder: 0) { value, _ in
+                AsyncContent(data, placeholder: .value(0)) { value, _ in
                     ProbeView(value: value, probe: secondary)
                 }
             }
@@ -357,7 +357,7 @@ struct AsyncContentAnimationTests {
         let data = ViewData<[Int]?>(.available(nil))
         let marker = ListMovementProbe()
         let host = makeHost(List {
-            AsyncContent(unwrapping: data) { rows, _ in
+            AsyncContent(unwrapping: data, placeholder: .none) { rows, _ in
                 ForEach(rows, id: \.self) { row in Text("Row \(row)") }
             }
             ListMovementMarker(probe: marker)
@@ -384,7 +384,7 @@ struct AsyncContentAnimationTests {
         let second = ViewData<Int?>(.available(1))
         let probe = AnimationProbe()
         func view(_ data: ViewData<Int?>, _ animation: Animation?) -> some View {
-            AsyncContent(unwrapping: data, placeholder: 0) { value, _ in
+            AsyncContent(unwrapping: data, placeholder: .value(0)) { value, _ in
                 ProbeView(value: value, probe: probe)
             }
             .asyncContentAnimations(phase: animation == nil ? nil : .linear, content: animation)
@@ -451,7 +451,7 @@ struct AsyncContentAnimationTests {
         let data = ViewData<Int>()
         let probe = AnimationProbe()
         let host = makeHost(
-            AsyncContent(data, placeholder: 0) { value, source in
+            AsyncContent(data, placeholder: .value(0)) { value, source in
                 IdentityProbe(value: source == .retained ? -1 : value, probe: probe)
             }
             .phaseTransition(separate ? .opacity : nil)
@@ -579,11 +579,12 @@ private struct ListAnimationFixture: View {
 
     var body: some View {
         List {
-            if usePlaceholder {
-                AsyncContent(data, placeholder: [1, 2, 3], content: rows, failure: failure)
-            } else {
-                AsyncContent(data, content: rows, failure: failure)
-            }
+            AsyncContent(
+                data,
+                placeholder: usePlaceholder ? .value([1, 2, 3]) : .none,
+                content: rows,
+                failure: failure
+            )
             Section("Unrelated") { ListMovementMarker(probe: marker) }
         }
         .asyncContentAnimations(phase: animation)
@@ -685,14 +686,14 @@ private struct AnimationFixture: View {
 
     var body: some View {
         VStack {
-            AsyncContent(data, placeholder: 0) { value, source in
+            AsyncContent(data, placeholder: .value(0)) { value, source in
                 ProbeView(value: value, tag: String(describing: source), probe: primary)
             } failure: { _, _ in
                 ProbeView(value: -1, probe: primary)
             }
             .asyncContentAnimations(phase: phaseAnimation)
 
-            AsyncContent(data, placeholder: 0) { value, source in
+            AsyncContent(data, placeholder: .value(0)) { value, source in
                 ProbeView(value: value, tag: String(describing: source), probe: secondary)
             } failure: { _, _ in
                 ProbeView(value: -1, probe: secondary)
@@ -700,7 +701,7 @@ private struct AnimationFixture: View {
             .asyncContentAnimations(phase: nil)
 
             VStack {
-                AsyncContent(data, placeholder: 0) { value, source in
+                AsyncContent(data, placeholder: .value(0)) { value, source in
                     ProbeView(value: value, tag: String(describing: source), probe: inherited)
                 }
             }

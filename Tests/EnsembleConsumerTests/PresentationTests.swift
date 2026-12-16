@@ -27,6 +27,46 @@ import Testing
 @Suite("Public SwiftUI presentation")
 @MainActor
 struct PresentationTests {
+    @Test("A conditional unwrapping placeholder can change without branching around the builder")
+    func conditionalPlaceholder() throws {
+        struct Summary {
+            let title: String
+            static let placeholder = Summary(title: "Loading")
+        }
+        let data = ViewData<Summary?>()
+        var sources: [AsyncContentSource] = []
+        func card(enabled: Bool) -> some View {
+            AsyncContent(unwrapping: data, placeholder: enabled ? .value(.placeholder) : .none) { summary, source in
+                sources.append(source)
+                return Text(summary.title)
+            }
+        }
+
+        let renderer = ImageRenderer(content: card(enabled: false).frame(width: 100, height: 40))
+        try #require(renderer.cgImage != nil)
+        #expect(sources.isEmpty)
+        renderer.content = card(enabled: true).frame(width: 100, height: 40)
+        try #require(renderer.cgImage != nil)
+        #expect(sources.last == .placeholder)
+        sources.removeAll()
+        renderer.content = card(enabled: false).frame(width: 100, height: 40)
+        try #require(renderer.cgImage != nil)
+        #expect(sources.isEmpty)
+    }
+
+    @Test("A domain case named none can be a placeholder")
+    func domainNone() throws {
+        enum Status { case none, active }
+        let data = ViewData<Status?>()
+        var rendered = false
+        let view = AsyncContent(unwrapping: data, placeholder: .value(.none)) { status, source in
+            rendered = status == .none && source == .placeholder
+            return Text("Status")
+        }
+        try #require(ImageRenderer(content: view).cgImage != nil)
+        #expect(rendered)
+    }
+
     @Test("An unchanged content and failure call retains a success after a failed refresh")
     func failedRefresh() async throws {
         enum Offline: Error { case disconnected }
@@ -70,18 +110,21 @@ private struct ScoreList: View {
             AsyncContent(score) { value, _ in Text(String(value)) } failure: { _, retry in
                 Button("Retry") { retry?() }
             }
-            AsyncContent(score, placeholder: 0) { value, _ in Text(String(value)) }
-            AsyncContent(score, placeholder: 0, retaining: .always) { value, _ in
+            AsyncContent(score, placeholder: .value(0)) { value, _ in Text(String(value)) }
+            AsyncContent(score, placeholder: .value(0), retaining: .always) { value, _ in
                 Text(String(value))
             } failure: { _, _ in Text("Offline") }
 
-            AsyncContent(optional, placeholder: nil) { value, _ in Text(String(value ?? 0)) }
+            AsyncContent(optional, placeholder: .value(nil)) { value, _ in Text(String(value ?? 0)) }
             AsyncContent(unwrapping: optional) { value, _ in Text(String(value)) }
             AsyncContent(unwrapping: optional) { value, _ in
                 Text(String(value))
             } failure: { _, _ in Text("Offline") }
-            AsyncContent(unwrapping: optional, placeholder: 0) { value, _ in Text(String(value)) }
-            AsyncContent(unwrapping: optional, placeholder: 0, retaining: .unlessFailure) { value, _ in
+            AsyncContent(unwrapping: optional, placeholder: .none) { value, _ in
+                Text(String(value))
+            } failure: { _, _ in Text("Offline") }
+            AsyncContent(unwrapping: optional, placeholder: .value(0)) { value, _ in Text(String(value)) }
+            AsyncContent(unwrapping: optional, placeholder: .value(0), retaining: .unlessFailure) { value, _ in
                 Text(String(value))
             } failure: { _, _ in Text("Offline") }
         }

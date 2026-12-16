@@ -48,7 +48,7 @@ struct AsyncContentTests {
 
         _ = AsyncContent(
             data,
-            placeholder: 0,
+            placeholder: .value(0),
             retaining: .unlessFailure
         ) { value, source in
             Text("\(value)-\(String(describing: source))")
@@ -300,7 +300,7 @@ struct AsyncContentTests {
     @Test("Phase identity distinguishes placeholder-to-success without replacing content identity")
     func placeholderReplacementChangesPhase() {
         let data = ViewData<Int>()
-        let content = AsyncContent(data, placeholder: 0) { value, _ in
+        let content = AsyncContent(data, placeholder: .value(0)) { value, _ in
             Text("\(value)")
         }
         #expect(data.phase.kind == .empty)
@@ -361,10 +361,10 @@ struct AsyncContentTests {
     @Test("A placeholder keeps real content through refresh and failure by default")
     func placeholderDefaultsToAlways() {
         let data = ViewData<[Int]>()
-        let rows = AsyncContent(data, placeholder: [0]) { _, _ in Text("Rows") } failure: { _, _ in
+        let rows = AsyncContent(data, placeholder: .value([0])) { _, _ in Text("Rows") } failure: { _, _ in
             Text("Failure")
         }
-        let badge = AsyncContent(data, placeholder: [0]) { _, _ in Text("Badge") }
+        let badge = AsyncContent(data, placeholder: .value([0])) { _, _ in Text("Badge") }
         #expect(rows.rendering.content?.source == .placeholder)
         #expect(badge.rendering.content?.source == .placeholder)
 
@@ -402,7 +402,7 @@ struct AsyncContentTests {
         let retained = AsyncContent(data, retaining: .always) { _, _ in Text("Value") } failure: { _, _ in
             Text("Failure")
         }
-        let replaced = AsyncContent(data, placeholder: 0, retaining: .unlessFailure) { _, _ in
+        let replaced = AsyncContent(data, placeholder: .value(0), retaining: .unlessFailure) { _, _ in
             Text("Value")
         } failure: { _, _ in Text("Failure") }
         let hidden = AsyncContent(data, retaining: .unlessFailure) { _, _ in Text("Value") }
@@ -429,12 +429,46 @@ struct AsyncContentTests {
     @Test("An explicit nil placeholder is distinct from no placeholder")
     func optionalPlaceholder() throws {
         let data = ViewData<Int?>()
-        let standard = AsyncContent(data, placeholder: nil) { _, _ in Text("Value") }
+        let hidden = AsyncContent(data, placeholder: .none) { _, _ in Text("Value") }
+        let standard = AsyncContent(data, placeholder: .value(nil)) { _, _ in Text("Value") }
+        #expect(hidden.rendering.isHidden)
         let placeholder = try #require(standard.rendering.content)
         #expect(placeholder.value == nil)
         #expect(placeholder.source == .placeholder)
         data.set(nil)
+        #expect(hidden.rendering.content?.source == .latest)
         #expect(standard.rendering.content?.source == .latest)
+    }
+
+    @Test("Unwrapping with .none stays hidden through loading, nil success and refresh")
+    func noUnwrappingPlaceholder() {
+        let data = ViewData<Int?>()
+        let plain = AsyncContent(unwrapping: data, placeholder: .none) { value, _ in Text(String(value)) }
+        let withFailure = AsyncContent(unwrapping: data, placeholder: .none) { value, _ in
+            Text(String(value))
+        } failure: { _, _ in Text("Failure") }
+
+        func expectHidden() {
+            #expect(plain.rendering.isHidden)
+            #expect(withFailure.rendering.isHidden)
+        }
+
+        expectHidden()
+        data.beginLoading()
+        expectHidden()
+        data.set(nil)
+        expectHidden()
+        data.beginLoading()
+        expectHidden()
+
+        data.fail(TestError.expected)
+        #expect(plain.rendering.isHidden)
+        #expect(withFailure.rendering.kind == .failure)
+        data.set(42)
+        #expect(plain.rendering.content?.source == .latest)
+        data.beginLoading()
+        #expect(withFailure.rendering.content?.source == .retained)
+        #expect(withFailure.rendering.content?.value == 42)
     }
 
     @Test("Unwrapping only retains values the builder can display")
@@ -444,7 +478,7 @@ struct AsyncContentTests {
             Text("Value")
         } failure: { _, _ in Text("Failure") }
         let hidden = AsyncContent(unwrapping: data, retaining: .unlessFailure) { _, _ in Text("Value") }
-        let fallback = AsyncContent(unwrapping: data, placeholder: 0) { _, _ in Text("Value") }
+        let fallback = AsyncContent(unwrapping: data, placeholder: .value(0)) { _, _ in Text("Value") }
         let defaultView = AsyncContent(unwrapping: data) { _, _ in Text("Value") } failure: { _, _ in
             Text("Failure")
         }
@@ -521,7 +555,7 @@ struct AsyncContentTests {
 
         let placeholderContent = AsyncContent(
             data,
-            placeholder: 10
+            placeholder: .value(10)
         ) { value, _ in
             Text("\(value)")
         }
@@ -532,7 +566,7 @@ struct AsyncContentTests {
         let optionalData = ViewData<Int?>()
         let unwrappedContent = AsyncContent(
             unwrapping: optionalData,
-            placeholder: 20
+            placeholder: .value(20)
         ) { value, _ in
             Text("\(value)")
         }
@@ -564,7 +598,7 @@ struct AsyncContentTests {
 
         let content = AsyncContent(
             unwrapping: data,
-            placeholder: 10
+            placeholder: .value(10)
         ) { value, _ in
             Text("\(value)")
         }
@@ -596,10 +630,10 @@ struct AsyncContentTests {
     func optionalRetryProjection() throws {
         let data = ViewData<Int?>()
         data.replace(value: .available(nil), error: TestError.expected)
-        let standard = AsyncContent(data, placeholder: 10) { _, _ in
+        let standard = AsyncContent(data, placeholder: .value(10)) { _, _ in
             Text("Value")
         } failure: { _, _ in Text("Failure") }
-        let unwrapped = AsyncContent(unwrapping: data, placeholder: 10) { _, _ in
+        let unwrapped = AsyncContent(unwrapping: data, placeholder: .value(10)) { _, _ in
             Text("Value")
         } failure: { _, _ in Text("Failure") }
 
@@ -720,7 +754,7 @@ struct AsyncContentTests {
     ) -> AsyncContent<Int, Text, Text> {
         AsyncContent(
             data,
-            placeholder: 10,
+            placeholder: .value(10),
             retaining: .unlessFailure
         ) { value, _ in
             Text("\(value)")

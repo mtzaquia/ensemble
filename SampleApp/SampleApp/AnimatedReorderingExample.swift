@@ -119,7 +119,7 @@ struct AnimatedReorderingExample: View {
 
     @ViewBuilder
     private var entriesPresentation: some View {
-        AsyncContent(viewModel.entries, placeholder: SampleEntry.placeholders) { entries, source in
+        AsyncContent(viewModel.entries, placeholder: .value(SampleEntry.placeholders)) { entries, source in
             if !hidesRows || source == .latest {
                 rowsSection(entries: entries, source: source)
             }

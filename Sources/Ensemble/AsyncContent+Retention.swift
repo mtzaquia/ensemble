@@ -45,178 +45,117 @@ public nonisolated enum AsyncContentRetention: Hashable, Sendable {
     }
 }
 
-// Keep omission distinct from an explicit nil placeholder when Value is optional.
+/// The fallback shown while empty or loading without a renderable value.
+///
+/// Choose a fallback independently of ``AsyncContentRetention``. For example, pass
+/// `placeholder: isEnabled ? .value(rows) : .none` to show a skeleton conditionally.
+public nonisolated enum AsyncContentPlaceholder<Value> {
+    /// Show nothing when no value can be rendered. This is the default.
+    case none
+
+    /// Pass the supplied value to the content builder with source ``AsyncContentSource/placeholder``.
+    /// For optional values, `.value(nil)` supplies a placeholder even though the value is `nil`.
+    case value(Value)
+
+    fileprivate var fallback: Value? {
+        switch self {
+        case .none: nil
+        case .value(let value): .some(value)
+        }
+    }
+}
+
+extension AsyncContentPlaceholder: Equatable where Value: Equatable {}
+extension AsyncContentPlaceholder: Hashable where Value: Hashable {}
+extension AsyncContentPlaceholder: Sendable where Value: Sendable {}
+
 extension AsyncContent {
-    /// Creates content with a placeholder and a failure view.
+    /// Creates content with an optional placeholder and a failure view.
     ///
     /// - Parameters:
     ///   - data: The presentation state to render.
-    ///   - placeholder: The fallback while empty or loading without a renderable value.
+    ///   - placeholder: The fallback when empty or loading without usable content. Defaults to `.none`.
     ///   - retaining: Whether to keep content after failure. Defaults to `.always`.
     ///   - content: The value and its source.
     ///   - failure: A builder receiving the error and an optional retry action.
     public init(
         _ data: ViewData<Value>,
-        placeholder: Value,
+        placeholder: AsyncContentPlaceholder<Value> = .none,
         retaining: AsyncContentRetention = .always,
         @ViewBuilder content: @escaping (Value, AsyncContentSource) -> Content,
         @ViewBuilder failure: @escaping (any Error, ViewDataRetryAction?) -> FailureContent
     ) {
         self.init(
             data: .value(data),
-            placeholder: .some(placeholder),
+            placeholder: placeholder.fallback,
             failureRendering: retaining.withFailureView,
             content: content,
             failureContent: failure
         )
     }
 
-    /// Creates content with a placeholder.
+    /// Creates content with an optional placeholder.
     ///
     /// - Parameters:
     ///   - data: The presentation state to render.
-    ///   - placeholder: The fallback while empty or loading without a renderable value.
+    ///   - placeholder: The fallback when empty or loading without usable content. Defaults to `.none`.
     ///   - retaining: Whether to keep content after failure. Defaults to `.always`.
     ///   - content: The value and its source.
     public init(
         _ data: ViewData<Value>,
-        placeholder: Value,
+        placeholder: AsyncContentPlaceholder<Value> = .none,
         retaining: AsyncContentRetention = .always,
         @ViewBuilder content: @escaping (Value, AsyncContentSource) -> Content
     ) where FailureContent == EmptyView {
         self.init(
             data: .value(data),
-            placeholder: .some(placeholder),
+            placeholder: placeholder.fallback,
             failureRendering: retaining.withoutFailureView,
             content: content,
             failureContent: { _, _ in EmptyView() }
         )
     }
 
-    /// Creates content with a failure view.
-    ///
-    /// - Parameters:
-    ///   - data: The presentation state to render.
-    ///   - retaining: Whether to keep content after failure. Defaults to `.always`.
-    ///   - content: The value and its source.
-    ///   - failure: A builder receiving the error and an optional retry action.
-    public init(
-        _ data: ViewData<Value>,
-        retaining: AsyncContentRetention = .always,
-        @ViewBuilder content: @escaping (Value, AsyncContentSource) -> Content,
-        @ViewBuilder failure: @escaping (any Error, ViewDataRetryAction?) -> FailureContent
-    ) {
-        self.init(
-            data: .value(data),
-            placeholder: nil,
-            failureRendering: retaining.withFailureView,
-            content: content,
-            failureContent: failure
-        )
-    }
-
-    /// Creates content without a placeholder or failure view.
-    ///
-    /// - Parameters:
-    ///   - data: The presentation state to render.
-    ///   - retaining: Whether to keep content after failure. Defaults to `.always`.
-    ///   - content: The value and its source.
-    public init(
-        _ data: ViewData<Value>,
-        retaining: AsyncContentRetention = .always,
-        @ViewBuilder content: @escaping (Value, AsyncContentSource) -> Content
-    ) where FailureContent == EmptyView {
-        self.init(
-            data: .value(data),
-            placeholder: nil,
-            failureRendering: retaining.withoutFailureView,
-            content: content,
-            failureContent: { _, _ in EmptyView() }
-        )
-    }
-
-    /// Creates content for non-`nil` values with a placeholder and a failure view.
+    /// Creates content for non-`nil` values with an optional placeholder and a failure view.
     ///
     /// - Parameters:
     ///   - data: The optional data to unwrap. A successful `nil` renders nothing.
-    ///   - placeholder: The fallback while empty or loading without a renderable value.
+    ///   - placeholder: The fallback when empty or loading without usable content. Defaults to `.none`.
     ///   - retaining: Whether to keep content after failure. Defaults to `.always`.
     ///   - content: The unwrapped value and its source.
     ///   - failure: A builder receiving the error and an optional retry action.
     public init(
         unwrapping data: ViewData<Value?>,
-        placeholder: Value,
+        placeholder: AsyncContentPlaceholder<Value> = .none,
         retaining: AsyncContentRetention = .always,
         @ViewBuilder content: @escaping (Value, AsyncContentSource) -> Content,
         @ViewBuilder failure: @escaping (any Error, ViewDataRetryAction?) -> FailureContent
     ) {
         self.init(
             data: .optionalValue(data),
-            placeholder: .some(placeholder),
+            placeholder: placeholder.fallback,
             failureRendering: retaining.withFailureView,
             content: content,
             failureContent: failure
         )
     }
 
-    /// Creates content for non-`nil` values with a placeholder.
+    /// Creates content for non-`nil` values with an optional placeholder.
     ///
     /// - Parameters:
     ///   - data: The optional data to unwrap. A successful `nil` renders nothing.
-    ///   - placeholder: The fallback while empty or loading without a renderable value.
+    ///   - placeholder: The fallback when empty or loading without usable content. Defaults to `.none`.
     ///   - retaining: Whether to keep content after failure. Defaults to `.always`.
     ///   - content: The unwrapped value and its source.
     public init(
         unwrapping data: ViewData<Value?>,
-        placeholder: Value,
+        placeholder: AsyncContentPlaceholder<Value> = .none,
         retaining: AsyncContentRetention = .always,
         @ViewBuilder content: @escaping (Value, AsyncContentSource) -> Content
     ) where FailureContent == EmptyView {
         self.init(
             data: .optionalValue(data),
-            placeholder: .some(placeholder),
-            failureRendering: retaining.withoutFailureView,
-            content: content,
-            failureContent: { _, _ in EmptyView() }
-        )
-    }
-
-    /// Creates content for non-`nil` values with a failure view.
-    ///
-    /// - Parameters:
-    ///   - data: The optional data to unwrap. A successful `nil` renders nothing.
-    ///   - retaining: Whether to keep content after failure. Defaults to `.always`.
-    ///   - content: The unwrapped value and its source.
-    ///   - failure: A builder receiving the error and an optional retry action.
-    public init(
-        unwrapping data: ViewData<Value?>,
-        retaining: AsyncContentRetention = .always,
-        @ViewBuilder content: @escaping (Value, AsyncContentSource) -> Content,
-        @ViewBuilder failure: @escaping (any Error, ViewDataRetryAction?) -> FailureContent
-    ) {
-        self.init(
-            data: .optionalValue(data),
-            placeholder: nil,
-            failureRendering: retaining.withFailureView,
-            content: content,
-            failureContent: failure
-        )
-    }
-
-    /// Creates content for non-`nil` values without a placeholder or failure view.
-    ///
-    /// - Parameters:
-    ///   - data: The optional data to unwrap. A successful `nil` renders nothing.
-    ///   - retaining: Whether to keep content after failure. Defaults to `.always`.
-    ///   - content: The unwrapped value and its source.
-    public init(
-        unwrapping data: ViewData<Value?>,
-        retaining: AsyncContentRetention = .always,
-        @ViewBuilder content: @escaping (Value, AsyncContentSource) -> Content
-    ) where FailureContent == EmptyView {
-        self.init(
-            data: .optionalValue(data),
-            placeholder: nil,
+            placeholder: placeholder.fallback,
             failureRendering: retaining.withoutFailureView,
             content: content,
             failureContent: { _, _ in EmptyView() }

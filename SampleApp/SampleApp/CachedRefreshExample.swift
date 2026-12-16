@@ -32,7 +32,7 @@ struct CachedRefreshExample: View {
         List {
             AsyncContent(
                 viewModel.entries,
-                placeholder: SampleEntry.placeholders
+                placeholder: .value(SampleEntry.placeholders)
             ) { entries, source in
                 CachedRefreshEntries(
                     entries: entries,

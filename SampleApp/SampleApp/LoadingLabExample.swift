@@ -34,7 +34,7 @@ struct LoadingLabExample: View {
             Section {
                 AsyncContent(
                     unwrapping: viewModel.entries,
-                    placeholder: SampleEntry.placeholders
+                    placeholder: .value(SampleEntry.placeholders)
                 ) { entries, source in
                     SampleEntryRows(entries: entries, source: source)
                 } failure: { error, retry in
@@ -52,7 +52,7 @@ struct LoadingLabExample: View {
                     Spacer()
                     AsyncContent(
                         unwrapping: viewModel.entries,
-                        placeholder: SampleEntry.placeholders
+                        placeholder: .value(SampleEntry.placeholders)
                     ) { _, source in
                         SampleSourceBadge(source: source)
                     } failure: { _, _ in

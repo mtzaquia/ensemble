@@ -208,7 +208,7 @@ private struct HostedList: View {
     let probe: HandoffProbe
     var body: some View {
         List {
-            AsyncContent(model.data, placeholder: 0) { value, source in
+            AsyncContent(model.data, placeholder: .value(0)) { value, source in
                 Section("Source") {
                     HandoffMarker(value: value, source: source, probe: probe)
                 }

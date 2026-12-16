@@ -31,7 +31,7 @@ struct IndependentSectionsExample: View {
         List {
             AsyncContent(
                 viewModel.activity,
-                placeholder: SampleEntry.placeholders,
+                placeholder: .value(SampleEntry.placeholders),
                 retaining: .unlessFailure
             ) { entries, source in
                 Section {

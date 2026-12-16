@@ -42,7 +42,7 @@ struct SourceLifecycleExample: View {
             }
 
             Section("Entries") {
-                AsyncContent(model.entries, placeholder: SampleEntry.placeholders) { entries, source in
+                AsyncContent(model.entries, placeholder: .value(SampleEntry.placeholders)) { entries, source in
                     SampleEntryRows(entries: entries, source: source)
                     SampleSourceBadge(source: source)
                         .accessibilityIdentifier("sample.source-lifecycle.origin")

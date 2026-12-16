@@ -28,6 +28,7 @@ private nonisolated struct CacheKey: Hashable, Sendable {
     var value: ViewDataAvailability<Int>
     var source: AsyncContentSource = .latest
     var retention: AsyncContentRetention = .always
+    var placeholder: AsyncContentPlaceholder<Int?> = .none
     var reason: ViewDataReloadReason = .automatic
     var request: ViewDataLoadRequest = .initial
 }
@@ -44,6 +45,7 @@ nonisolated func nonisolatedValueTypes() {
         CacheKey(value: .unavailable),
     ]
     #expect(keys.count == 2)
+    #expect(!keys.contains(CacheKey(value: .available(0), placeholder: .value(nil))))
     #expect(keys.contains(CacheKey(value: .available(0))))
 
     let loading = Diagnostics(phase: .loading, level: .trace)

@@ -143,8 +143,9 @@ struct AsyncContentPresentation<Value> {
 /// Renders a ``ViewData`` value according to view-local loading and failure policies.
 ///
 /// By default, successful content stays visible through refresh and failure, even with a
-/// failure builder. Use `retaining: .unlessFailure` to replace it on failure. Pass `placeholder:`
-/// to show fallback content while empty or loading without a renderable value.
+/// failure builder. Use `retaining: .unlessFailure` to replace it on failure. Pass `placeholder: .value(rows)`
+/// to show fallback content while empty or loading without a renderable value. The default
+/// ``AsyncContentPlaceholder/none`` leaves that region empty.
 ///
 /// `AsyncContent` does not impose a list, section, stack, or other layout container. Its policies
 /// apply only to the content produced by this instance, whether that content is a row, section, or
