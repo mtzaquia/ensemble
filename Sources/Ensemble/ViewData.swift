@@ -56,8 +56,8 @@ public nonisolated enum ViewDataAvailability<Value> {
     case available(Value)
 }
 
-extension ViewDataAvailability: Equatable where Value: Equatable {}
-extension ViewDataAvailability: Hashable where Value: Hashable {}
+nonisolated extension ViewDataAvailability: Equatable where Value: Equatable {}
+nonisolated extension ViewDataAvailability: Hashable where Value: Hashable {}
 extension ViewDataAvailability: Sendable where Value: Sendable {}
 
 /// Observable presentation state for an initial value, a managed source, or one-shot loads.

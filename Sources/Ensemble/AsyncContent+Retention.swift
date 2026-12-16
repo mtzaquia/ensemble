@@ -65,8 +65,8 @@ public nonisolated enum AsyncContentPlaceholder<Value> {
     }
 }
 
-extension AsyncContentPlaceholder: Equatable where Value: Equatable {}
-extension AsyncContentPlaceholder: Hashable where Value: Hashable {}
+nonisolated extension AsyncContentPlaceholder: Equatable where Value: Equatable {}
+nonisolated extension AsyncContentPlaceholder: Hashable where Value: Hashable {}
 extension AsyncContentPlaceholder: Sendable where Value: Sendable {}
 
 extension AsyncContent {
