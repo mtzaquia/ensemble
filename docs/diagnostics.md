@@ -40,7 +40,9 @@ Source events include `source`, such as `Wallet.sections`, and a destination obj
 Use the destination to distinguish two instances of the same declaration. `generation` identifies
 one connection of that instance: values, completion, replacement, and teardown carry that same
 number. The next connection advances it. One-shot load events keep their destination identifier,
-so they can be correlated with source events for the same data.
+so they can be correlated with source events for the same data. A `[load] • superseded`
+entry means the operation finished after a newer load, accepted source update or reset.
+Ensemble discarded the outcome without publishing it.
 
 Connection starts explain their cause:
 

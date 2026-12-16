@@ -35,6 +35,10 @@ data.reset()
 #expect(data.phase.kind == .empty)
 ```
 
+To test overlapping loads, suspend the first operation until the second starts. Release the
+first and check that the second is still loading. Repeat with the second finishing first and
+verify that its value survives both a late success and a late failure from the first operation.
+
 For a `stream:` source, `initial:` runs synchronously once on the first property read. Set up
 its cache snapshot and dependency overrides before that read, including reads inside assertions
 or derived properties.

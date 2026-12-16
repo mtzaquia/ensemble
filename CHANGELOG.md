@@ -22,6 +22,10 @@ for required edits and behavior changes in calls that still compile.
 - Every stream requires `refresh: .resubscribe`, `.disabled` or `.perform { model, reason in … }`.
   Remove `allowsReload:`. Disabled streams now always subscribe without entering loading.
   They ignore reloads and provide no failure retry. Producers keep their own loading policy.
+- A [one-shot load](docs/sources-and-lifecycle.md#load-one-value) can only resolve the loading
+  state it started. A newer load, a published source update or `reset()` discards the older
+  value or error, even if the newer load is cancelled. The caller still owns task cancellation.
+  Connected sources can continue publishing after a reset.
 - `reload()` now means `reload(.automatic)` for individual and batch calls. A producer
   receives `.reload(.automatic)` even on first use or during startup. A reload that establishes
   the connection sends only the reload request. Producers decide whether to share work.

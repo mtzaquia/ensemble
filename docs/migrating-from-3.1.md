@@ -64,8 +64,14 @@ the failure builder should replace cached rows. There is no direct equivalent fo
 | Repeated property reads | The macro reuses its stored data and evaluates the refresh policy on first access. Keep side effects out of configuration expressions. |
 | Observation during a write | A write no longer creates a read dependency. An older load finishing cannot settle a newer loading transition started by an observer. |
 
-Overlapping results still apply in arrival order. Cancel obsolete work when order matters.
-`reset()` still clears presentation without cancelling a task or disconnecting a source.
+**Overlapping loads have changed.** In 3.1, the last completion could overwrite a newer
+result. In 4.0, [a one-shot load](sources-and-lifecycle.md#load-one-value) can publish only
+while its loading state is current. A newer load, an accepted source update or `reset()`
+discards the pending value or error. Cancelling a newer load never revives an older one.
+
+If your app depends on merging every completion, coordinate those results upstream and
+publish them through one source. `reset()` leaves tasks running and subscriptions connected.
+Cancel obsolete tasks separately to save work.
 
 ### Check producer reloads at startup
 

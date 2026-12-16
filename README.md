@@ -130,6 +130,10 @@ struct EntriesView: View {
 | A stream of custom events | Add [`map:`](docs/source-backed-data.md#adapt-source-specific-updates) to `stream:`. Return one change or `nil` to skip an event. |
 | An object that manages subscriptions and loading | Return a [`ViewDataProducer`](docs/source-backed-data.md#loadable-sources) from `producer:`. Its cache is optional. |
 
+A one-shot `load` can publish only while its loading state is current. Starting a newer load,
+receiving a source update or calling `reset()` discards the older value or error. Cancel the
+caller's task if you also want to stop the work.
+
 For custom events, `map:` on a stream and `viewDataChange(for:)` on a producer return
 the same [`ViewDataChange`](docs/source-backed-data.md#handle-updates). Use `.set(value)`,
 `.fail(error)` or `.reset`. Return `.snapshot(value:error:)` to update both together.

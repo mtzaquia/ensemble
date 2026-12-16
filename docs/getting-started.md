@@ -160,8 +160,8 @@ Render `AsyncContent(model.score)` and call `await model.refresh(using: fetch)` 
 or a button action's task. Errors appear in `score.phase`. Use the same method to try again.
 Ordinary data has no bound source for `reload()` or an automatic retry action.
 
-An already-cancelled task skips the operation. Loads and bound sources can update the same
-data in arrival order. Cancel an obsolete load's task to discard its result. See
+An already-cancelled task skips the operation. Starting another load, accepting a source
+update or calling `reset()` prevents a pending load from publishing its value or error. See
 [Load one value](sources-and-lifecycle.md#load-one-value) for overlapping loads and cancellation.
 
 Next: [Presentation policies](presentation-policies.md) · [Source-backed data](source-backed-data.md)

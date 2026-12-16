@@ -142,7 +142,8 @@ successful rows and uses `placeholder:` with its default retention of `.always`.
    placeholders and their badge appear immediately and placeholder row buttons are disabled.
    Deliver the result to restore real, interactive content. Ordinary refresh never calls `reset()`.
 7. **Load one value** exercises an immediate one-shot load into the same destination without
-   replacing the long-lived subscription; response timing applies only to the stream controls.
+   replacing the long-lived subscription. Response timing applies only to the stream controls.
+   A stream update that arrives during a pending one-shot load takes precedence over its result.
 
 The List and controls stay mounted through content changes. The builder redacts and disables rows
 only for `source == .placeholder`; `.retained` always represents real data. In an app, reset only

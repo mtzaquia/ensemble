@@ -96,8 +96,8 @@ which can be unavailable. See [rebinding](source-backed-data.md#rebind-through-c
 Avoid resetting or supplying an artificial empty success merely because another request starts.
 Use `reset()` when the old value is no longer suitable, such as when switching accounts. That
 deliberate invalidation removes retention and restores the initial fallback immediately. Reset
-does not cancel work; cancel or supersede obsolete producers so they cannot repopulate the destination
-with an invalid value. See [Sources and lifecycle](sources-and-lifecycle.md#model-lifetime-and-reset).
+discards pending one-shot results but leaves work running. Connected sources can still publish,
+so cancel or supersede obsolete producers when switching accounts. See [Sources and lifecycle](sources-and-lifecycle.md#model-lifetime-and-reset).
 
 If useful data appears to disappear on refresh, inspect the builder too: redacting on
 `phase.kind == .loading`, `source != .latest`, or an app-owned loading flag hides retained content

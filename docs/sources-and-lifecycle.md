@@ -208,9 +208,35 @@ A load runs in the caller's task. It leaves any source subscription and retry ac
 A returned value becomes the latest success. An error enters failure while preserving successful
 data. An already-cancelled caller skips the operation and leaves presentation unchanged.
 
-Overlapping loads and bound sources publish results in arrival order. If load A starts first
-and finishes after load B, A's result becomes current. Cancel A's task if its result is obsolete.
-`reset()` clears presentation and leaves pending work running.
+**A load can only resolve the loading state it started.** A newer load, a source update
+that changes presentation, or `reset()` supersedes the pending load. Ensemble ignores its value
+or error without notifying observers. A skipped stream element (`map:` returns `nil`) leaves
+the load current.
+
+For example, a search model can keep one `ViewData` instance across queries.
+
+```swift
+@MainActor
+final class SearchModel {
+  let results = ViewData<[String]>()
+
+  func search(_ query: String, using fetch: (String) async throws -> [String]) async {
+    guard !query.isEmpty else {
+      results.reset()
+      return
+    }
+    await results.load { try await fetch(query) }
+  }
+}
+```
+
+Once the load for `"swift"` starts, the earlier `"sw"` request cannot change the results or
+end the loading phase. Cancelling the newer request never reinstates the older one.
+Clearing the query calls `reset()`, so a late response cannot refill the list. A connected
+source can still publish a subsequent update.
+
+If you debounce before calling `load`, the previous request stays current during the delay.
+Cancel its task when the query changes to avoid that window and request that obsolete work stop.
 
 Cancellation is cooperative. If the operation ignores cancellation, `load` waits for it to
 finish and discards its value or error. Throwing `CancellationError` has the same effect.
