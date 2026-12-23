@@ -57,15 +57,16 @@ nonisolated final class SampleAppUITests: XCTestCase {
         scrollUntilHittable(element(A11y.entry(20)), direction: .down)
         XCTAssertTrue(element(A11y.entry(20)).waitForExistence(timeout: 3))
 
-        let showMacro = app.buttons["sample.source-lifecycle.show-macro"]
-        scrollUntilHittable(showMacro, direction: .up)
-        XCTAssertTrue(waitForLabelContaining("0", on: element("sample.source-lifecycle.connections")))
+        let connections = element("sample.source-lifecycle.connections")
+        scrollUntilHittable(connections, direction: .up)
+        XCTAssertTrue(waitForLabelContaining("0", on: connections))
         let readBadge = app.buttons["sample.source-lifecycle.read-badge"]
         scrollUntilHittable(readBadge, direction: .down)
         readBadge.tap()
         XCTAssertTrue(waitForLabelContaining("0", on: element("sample.source-lifecycle.badge")))
-        let connections = element("sample.source-lifecycle.connections")
+        scrollUntilHittable(connections, direction: .up)
         XCTAssertTrue(waitForLabelContaining("0", on: connections))
+        let showMacro = app.buttons["sample.source-lifecycle.show-macro"]
         scrollUntilHittable(showMacro, direction: .up)
         showMacro.tap()
         XCTAssertTrue(element("sample.source-lifecycle.gate").waitForExistence(timeout: 3))
