@@ -33,55 +33,52 @@ struct IndependentSectionsExample: View {
                 viewModel.activity,
                 placeholder: .value(SampleEntry.placeholders),
                 retaining: .unlessFailure
-            ) { entries, source in
+            ) { entries, context in
                 Section {
-                    SampleEntryRows(entries: entries, source: source)
+                    SampleEntryRows(entries: entries, context: context)
                 } header: {
-                    sectionHeader("Activity", source: source)
+                    sectionHeader("Activity", context: context)
                 }
-            } failure: { error, retry in
+            } failure: { failure in
                 Section {
                     SampleInlineFailure(
                         title: "Activity unavailable",
-                        error: error,
-                        retry: retry,
+                        failure: failure,
                         identifier: "activity"
                     )
                 }
             }
 
-            AsyncContent(viewModel.account) { entries, source in
+            AsyncContent(viewModel.account) { entries, context in
                 Section {
-                    SampleEntryRows(entries: entries, source: source)
+                    SampleEntryRows(entries: entries, context: context)
                 } header: {
-                    sectionHeader("Account", source: source)
+                    sectionHeader("Account", context: context)
                 }
-            } failure: { error, retry in
+            } failure: { failure in
                 Section {
                     SampleInlineFailure(
                         title: "Account unavailable",
-                        error: error,
-                        retry: retry,
+                        failure: failure,
                         identifier: "account"
                     )
                 }
             }
 
-            AsyncContent(viewModel.tip, retaining: .unlessFailure) { tip, source in
-                if source == .latest {
+            AsyncContent(viewModel.tip, retaining: .unlessFailure) { tip, context in
+                if !context.isLoading {
                     Section {
                         Text(tip)
                             .accessibilityIdentifier(SampleAppAccessibility.independentSectionsTip)
                     } header: {
-                        sectionHeader("Tip", source: source)
+                        sectionHeader("Tip", context: context)
                     }
                 }
-            } failure: { error, retry in
+            } failure: { failure in
                 Section {
                     SampleInlineFailure(
                         title: "Tip unavailable",
-                        error: error,
-                        retry: retry,
+                        failure: failure,
                         identifier: "tip"
                     )
                 }
@@ -101,11 +98,11 @@ struct IndependentSectionsExample: View {
         .refreshable { await viewModel.reload(.userInitiated) }
     }
 
-    private func sectionHeader(_ title: String, source: AsyncContentSource) -> some View {
+    private func sectionHeader(_ title: String, context: AsyncContentContext) -> some View {
         HStack {
             Text(title)
             Spacer()
-            SampleSourceBadge(source: source)
+            SampleSourceBadge(context: context)
         }
     }
 }

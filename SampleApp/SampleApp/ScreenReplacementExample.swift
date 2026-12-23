@@ -33,22 +33,22 @@ struct ScreenReplacementExample: View {
                 viewModel.entries,
                 placeholder: .value(SampleEntry.placeholders),
                 retaining: .unlessFailure
-            ) { entries, source in
+            ) { entries, context in
                 List {
-                    SampleEntryRows(entries: entries, source: source)
+                    SampleEntryRows(entries: entries, context: context)
                 }
                 .accessibilityIdentifier(SampleAppAccessibility.screenReplacementContent)
                 .refreshable {
                     await viewModel.entries.reload()
                 }
-            } failure: { error, retry in
+            } failure: { failure in
                 ContentUnavailableView {
                     Label("Entries unavailable", systemImage: "exclamationmark.triangle")
                         .accessibilityIdentifier(SampleAppAccessibility.screenReplacementFailure)
                 } description: {
-                    Text(error.localizedDescription)
+                    Text(failure.error.localizedDescription)
                 } actions: {
-                    if let retry {
+                    if let retry = failure.retry {
                         Button("Try again") {
                             retry()
                         }

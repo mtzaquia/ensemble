@@ -232,9 +232,16 @@ nonisolated final class SampleAppUITests: XCTestCase {
         XCTAssertTrue(element(A11y.entry(10)).exists, "Seeded content disappeared after failure")
         XCTAssertTrue(retainedRow.isEnabled)
 
-        tapCachedRefreshControl(A11y.cachedRefreshSuccess)
+        let retry = app.buttons[A11y.failureRetry("refresh")]
+        XCTAssertTrue(retry.waitForExistence(timeout: 3))
+        retry.tap()
+        XCTAssertTrue(waitForLabelContaining("Refreshing", on: element(A11y.cachedRefreshPhase)))
+        XCTAssertTrue(retry.exists)
+        XCTAssertFalse(retry.isEnabled)
+        XCTAssertTrue(retainedRow.isEnabled)
         tapCachedRefreshControl(A11y.cachedRefreshDeliver)
         revealCachedRefreshEntries()
+        XCTAssertTrue(waitForNonExistence(retry))
         XCTAssertTrue(element(A11y.entry(20)).waitForExistence(timeout: 3))
 
         tapCachedRefreshControl(A11y.cachedRefreshDirect)

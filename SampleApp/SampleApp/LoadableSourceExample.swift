@@ -79,11 +79,11 @@ private struct LoadableEntriesSection: View {
 
     var body: some View {
         Section("Entries") {
-            AsyncContent(data, retaining: .unlessFailure) { entries, source in
-                SampleEntryRows(entries: entries, source: source)
-            } failure: { error, retry in
-                Text(error.localizedDescription)
-                if let retry {
+            AsyncContent(data, retaining: .unlessFailure) { entries, context in
+                SampleEntryRows(entries: entries, context: context)
+            } failure: { failure in
+                Text(failure.error.localizedDescription)
+                if let retry = failure.retry {
                     Button("Retry") { retry() }
                         .accessibilityIdentifier(SampleAppAccessibility.loadableRetry)
                 }

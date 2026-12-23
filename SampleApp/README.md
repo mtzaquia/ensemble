@@ -12,9 +12,8 @@ finite request. Cached refresh uses `refresh: .perform` to await work while obse
 
 ## Run a scenario
 
-The sample builds Ensemble from the parent directory. To try the beta, use the
-[`v4.0.0-beta.3` checkout](https://github.com/mtzaquia/ensemble/tree/v4.0.0-beta.3)
-so the sample and library come from the same revision.
+The sample builds Ensemble from the parent directory. Use the same checkout for both.
+The `AsyncContentContext` and `AsyncContentFailure` examples require the development version.
 
 Open `SampleApp/SampleApp.xcodeproj` and run the `SampleApp` scheme on an iOS 17 or newer
 simulator. For a direct launch into one screen, pass:
@@ -145,8 +144,9 @@ successful rows and uses `placeholder: .value(SampleEntry.placeholders)` with th
 4. Choose **Manual**, then **Load empty result** and deliver it. Refresh successfully again: the
    confirmed-empty message remains visible with Retained until you deliver the populated result.
    An empty collection is a successful value, not a reason to bring back placeholders.
-5. Refresh with failure and deliver it. Real content remains visible through failure. This also
-   works with the confirmed-empty result. A later successful refresh recovers the same binding.
+5. Choose **Refresh with failure** and deliver it. The rows or empty result stay visible.
+   Choose **Try again** beside the error. The button stays disabled while the retry is pending.
+   Deliver the response to replace the rows and clear the error.
 6. Choose **Invalidate and reload** in Manual mode. This action explicitly calls `reset()`;
    placeholders and their badge appear immediately and placeholder row buttons are disabled.
    Deliver the result to restore real, interactive content. Ordinary refresh never calls `reset()`.
@@ -155,7 +155,9 @@ successful rows and uses `placeholder: .value(SampleEntry.placeholders)` with th
    A stream update that arrives during a pending one-shot load takes precedence over its result.
 
 The List and controls stay mounted through content changes. The builder redacts and disables rows
-only for `source == .placeholder`; `.retained` always represents real data. In an app, reset only
+only when `context.isPlaceholder` is true. The same `SampleInlineFailure` renders
+`context.latestFailure` and the failure builder’s `AsyncContentFailure`. The retry button uses
+`failure.retry` and `context.isLoading`. In an app, reset only
 when the previous value is unsuitable, and cancel obsolete producers before they can publish into
 the invalidated destination. Do not redact retained rows based on the loading phase or elapsed time.
 See [the presentation guide](../docs/presentation-policies.md#keep-successful-content-visible-throughout-refresh)

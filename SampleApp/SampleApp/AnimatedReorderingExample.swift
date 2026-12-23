@@ -115,25 +115,25 @@ struct AnimatedReorderingExample: View {
 
     @ViewBuilder
     private var entriesPresentation: some View {
-        AsyncContent(unwrapping: viewModel.entries, placeholder: .value(SampleEntry.placeholders)) { entries, source in
-            rowsSection(entries: entries, source: source)
+        AsyncContent(unwrapping: viewModel.entries, placeholder: .value(SampleEntry.placeholders)) { entries, context in
+            rowsSection(entries: entries, context: context)
         }
     }
 
     @ViewBuilder
-    private func rowsSection(entries: [SampleEntry], source: AsyncContentSource) -> some View {
+    private func rowsSection(entries: [SampleEntry], context: AsyncContentContext) -> some View {
         Section {
             HStack {
                 Text("Rendered source")
                 Spacer()
-                SampleSourceBadge(source: source)
+                SampleSourceBadge(context: context)
             }
             .accessibilityIdentifier(SampleAppAccessibility.animatedReorderingSource)
 
             ForEach(entries) { entry in
                 SampleEntryRow(entry: entry)
             }
-            .redacted(reason: source == .placeholder ? .placeholder : [])
+            .redacted(reason: context.isPlaceholder ? .placeholder : [])
         } header: {
             Text("Stable-ID rows")
         } footer: {

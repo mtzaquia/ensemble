@@ -121,76 +121,69 @@ struct SampleEntryRow: View {
 
 struct SampleEntryRows: View {
     let entries: [SampleEntry]
-    let source: AsyncContentSource
+    let context: AsyncContentContext
 
     var body: some View {
         ForEach(entries) { entry in
             SampleEntryRow(entry: entry)
         }
-        .redacted(reason: source == .placeholder ? .placeholder : [])
+        .redacted(reason: context.isPlaceholder ? .placeholder : [])
     }
 }
 
 struct SampleSourceBadge: View {
-    let source: AsyncContentSource
+    let context: AsyncContentContext
 
     var body: some View {
+        if context.isPlaceholder {
+            badge("Placeholder", color: .secondary, id: SampleAppAccessibility.placeholderSource)
+        } else if context.isLoading || context.latestFailure != nil {
+            badge("Retained", color: .orange, id: SampleAppAccessibility.retainedSource)
+        } else {
+            badge("Latest", color: .green, id: SampleAppAccessibility.latestSource)
+        }
+    }
+
+    private func badge(_ label: String, color: Color, id: String) -> some View {
         Text(label)
             .font(.caption.weight(.semibold))
             .foregroundStyle(color)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(color.opacity(0.12), in: Capsule())
-            .accessibilityIdentifier(SampleAppAccessibility.source(source))
-    }
-
-    private var label: String {
-        switch source {
-        case .latest: "Latest"
-        case .retained: "Retained"
-        case .placeholder: "Placeholder"
-        }
-    }
-
-    private var color: Color {
-        switch source {
-        case .latest: .green
-        case .retained: .orange
-        case .placeholder: .secondary
-        }
+            .accessibilityIdentifier(id)
     }
 }
 
 struct SampleInlineFailure: View {
     let title: String
-    let error: any Error
-    let retry: ViewDataRetryAction?
+    let failure: AsyncContentFailure
     let identifier: String
 
-    @State var isRetrying = false
+    var isRetrying = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label(title, systemImage: "exclamationmark.triangle")
                 .font(.headline)
                 .accessibilityIdentifier(SampleAppAccessibility.failure(identifier))
-            Text(error.localizedDescription)
+            Text(failure.error.localizedDescription)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
 
-            if let retry {
+            if let retry = failure.retry {
                 Button {
-                    isRetrying = true
                     retry()
                 } label: {
                     HStack {
                         Text("Try again")
-                        
+
                         if isRetrying {
                             ProgressView()
                         }
                     }
                 }
+                .disabled(isRetrying)
                 .accessibilityIdentifier(SampleAppAccessibility.failureRetry(identifier))
             }
         }

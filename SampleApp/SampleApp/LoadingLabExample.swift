@@ -35,13 +35,12 @@ struct LoadingLabExample: View {
                 AsyncContent(
                     unwrapping: viewModel.entries,
                     placeholder: .value(SampleEntry.placeholders)
-                ) { entries, source in
-                    SampleEntryRows(entries: entries, source: source)
-                } failure: { error, retry in
+                ) { entries, context in
+                    SampleEntryRows(entries: entries, context: context)
+                } failure: { failure in
                     SampleInlineFailure(
                         title: "The request failed",
-                        error: error,
-                        retry: nil,
+                        failure: failure,
                         identifier: "loading-lab"
                     )
                     .accessibilityIdentifier(SampleAppAccessibility.loadingLabFailure)
@@ -53,9 +52,9 @@ struct LoadingLabExample: View {
                     AsyncContent(
                         unwrapping: viewModel.entries,
                         placeholder: .value(SampleEntry.placeholders)
-                    ) { _, source in
-                        SampleSourceBadge(source: source)
-                    } failure: { _, _ in
+                    ) { _, context in
+                        SampleSourceBadge(context: context)
+                    } failure: { _ in
                         // Match the rows' failure-aware retry policy; a visible failure is not placeholder content.
                         EmptyView()
                     }

@@ -42,9 +42,9 @@ struct SourceLifecycleExample: View {
             }
 
             Section("Entries") {
-                AsyncContent(model.entries, placeholder: .value(SampleEntry.placeholders)) { entries, source in
-                    SampleEntryRows(entries: entries, source: source)
-                    SampleSourceBadge(source: source)
+                AsyncContent(model.entries, placeholder: .value(SampleEntry.placeholders)) { entries, context in
+                    SampleEntryRows(entries: entries, context: context)
+                    SampleSourceBadge(context: context)
                         .accessibilityIdentifier("sample.source-lifecycle.origin")
                 }
             }
@@ -77,8 +77,8 @@ struct SourceLifecycleExample: View {
                     .accessibilityIdentifier("sample.source-lifecycle.connections")
                 if showsMacro {
                     if macroModel.canShowEntries {
-                        AsyncContent(macroModel.entries) { entries, source in
-                            SampleEntryRows(entries: entries, source: source)
+                        AsyncContent(macroModel.entries) { entries, context in
+                            SampleEntryRows(entries: entries, context: context)
                         }
                     } else {
                         Text("The data gate is waiting for a response.")

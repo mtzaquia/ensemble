@@ -175,13 +175,9 @@ enum SampleAppAccessibility {
     static let independentSectionsTip = "sample.independent-sections.tip"
 
     static func entry(_ id: Int) -> String { "sample.entry.\(id)" }
-    static func source(_ source: AsyncContentSource) -> String {
-        switch source {
-        case .latest: "sample.source.latest"
-        case .retained: "sample.source.retained"
-        case .placeholder: "sample.source.placeholder"
-        }
-    }
+    static let latestSource = "sample.source.latest"
+    static let retainedSource = "sample.source.retained"
+    static let placeholderSource = "sample.source.placeholder"
 
     static func failure(_ name: String) -> String { "sample.failure.\(name)" }
     static func failureRetry(_ name: String) -> String { "sample.failure.\(name).retry" }

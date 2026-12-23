@@ -33,20 +33,18 @@ struct CachedRefreshExample: View {
             AsyncContent(
                 viewModel.entries,
                 placeholder: .value(SampleEntry.placeholders)
-            ) { entries, source in
+            ) { entries, context in
                 CachedRefreshEntries(
                     entries: entries,
-                    source: source,
-                    phaseDescription: viewModel.phaseDescription,
+                    context: context,
                     rowTaps: viewModel.rowTaps,
                     onSelect: { viewModel.rowTaps += 1 }
                 )
-            } failure: { error, retry in
+            } failure: { failure in
                 Section {
                     SampleInlineFailure(
                         title: "No retained entries",
-                        error: error,
-                        retry: retry,
+                        failure: failure,
                         identifier: "cached-refresh"
                     )
                 }
@@ -56,7 +54,7 @@ struct CachedRefreshExample: View {
 
             Section("What this shows") {
                 Text("Refresh keeps real rows readable and interactive until the next result, however long it takes.")
-                Text("A successful empty result is retained too. Only invalidation brings back the initial placeholders.")
+                Text("A failed refresh offers Try again alongside the previous rows, even for an empty result.")
                 Text("Timing controls the local stream producer. Ensemble never delays presentation or results.")
                 Text("One binding observes a long-lived stream; a one-shot load can update the same ViewData in tandem.")
             }
@@ -69,10 +67,22 @@ struct CachedRefreshExample: View {
 
 private struct CachedRefreshEntries: View {
     let entries: [SampleEntry]
-    let source: AsyncContentSource
-    let phaseDescription: String
+    let context: AsyncContentContext
     let rowTaps: Int
     let onSelect: () -> Void
+
+    private var phaseDescription: String {
+        if context.isPlaceholder {
+            return context.isLoading ? "Loading the first result." : "Waiting for a request."
+        }
+        if context.isLoading {
+            return "Refreshing. The previous result stays visible."
+        }
+        if context.latestFailure != nil {
+            return "The refresh failed. The previous result is still available."
+        }
+        return "The current value is the latest successful update."
+    }
 
     var body: some View {
         Section {
@@ -87,16 +97,24 @@ private struct CachedRefreshEntries: View {
                 }
                 .buttonStyle(.plain)
                 // Retained content is real data, not a loading skeleton.
-                .redacted(reason: source == .placeholder ? .placeholder : [])
-                .disabled(source == .placeholder)
-                .accessibilityHidden(source == .placeholder)
+                .redacted(reason: context.isPlaceholder ? .placeholder : [])
+                .disabled(context.isPlaceholder)
+                .accessibilityHidden(context.isPlaceholder)
                 .accessibilityIdentifier(SampleAppAccessibility.cachedRefreshSelect(entry.id))
+            }
+            if let failure = context.latestFailure {
+                SampleInlineFailure(
+                    title: "Refresh failed",
+                    failure: failure,
+                    identifier: "refresh",
+                    isRetrying: context.isLoading
+                )
             }
         } header: {
             HStack {
                 Text("Entries")
                 Spacer()
-                SampleSourceBadge(source: source)
+                SampleSourceBadge(context: context)
             }
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
@@ -165,7 +183,13 @@ private final class CachedRefreshViewModel {
     @ViewDataSource(
         initial: { _ in .available(SampleEntry.cached) },
         stream: { (model: Self) in model.useCase.values() },
-        refresh: .perform { model, _ in await model.useCase.reload() }
+        refresh: .perform { model, reason in
+            // The retry button simulates recovery using the selected response timing.
+            if reason == .userInitiated {
+                model.useCase.prepare(.success(SampleEntry.refreshed), timing: model.timing)
+            }
+            await model.useCase.reload()
+        }
     )
     @ObservationIgnored
     var entries: ViewData<[SampleEntry]>
@@ -177,26 +201,6 @@ private final class CachedRefreshViewModel {
 
     var isLoading: Bool { entries.phase.kind == .loading }
     var hasPendingResponse: Bool { useCase.hasPendingResponse }
-
-    var phaseDescription: String {
-        switch entries.phase {
-        case .empty:
-            "Invalidated: no successful value is available, so placeholders appear immediately."
-        case .loading:
-            switch entries.latestValue {
-            case .unavailable:
-                "Loading without a successful value: placeholders appear immediately."
-            case .available(let entries) where entries.isEmpty:
-                "Refreshing: the successful empty state stays visible until the next result."
-            case .available:
-                "Refreshing: real rows stay visible and interactive until the next result."
-            }
-        case .success:
-            "The current value is the latest successful update."
-        case .failure:
-            "The refresh failed, so AsyncContent is rendering the retained value."
-        }
-    }
 
     func refreshSuccessfully() {
         refresh(with: .success(SampleEntry.refreshed))
