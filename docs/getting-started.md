@@ -1,6 +1,6 @@
 # Getting started
 
-[Install Ensemble 4.0.0-beta.3](../README.md#install) before trying these examples.
+[Install Ensemble 4.0.0-beta.4](../README.md#install) before trying these examples.
 If your app uses 3.1, start with the [migration guide](migrating-from-3.1.md).
 
 Declare a source with `@ViewDataSource`, then read its `ViewData` from views or model logic.
@@ -49,10 +49,10 @@ Pass `placeholder: .value(…)` to show skeleton rows while waiting for the firs
 
 ```swift
 List {
-  AsyncContent(viewModel.entries, placeholder: .value(Entry.placeholders)) { entries, source in
+  AsyncContent(viewModel.entries, placeholder: .value(Entry.placeholders)) { entries, context in
     ForEach(entries) { entry in
       Text(entry.title)
-        .redacted(reason: source == .placeholder ? .placeholder : [])
+        .redacted(reason: context.isPlaceholder ? .placeholder : [])
     }
   }
 }
@@ -74,7 +74,8 @@ charts needed before display, and model-only stream consumers. See the
 The seed is immediately renderable. By default, `AsyncContent` keeps usable content through
 refresh and failure, even with a failure builder. Pass `retaining: .unlessFailure` to show
 the failure view instead. Empty collections are successes, so render their empty state inside
-the content builder. See [Presentation policies](presentation-policies.md) for failure UI and retry.
+the content builder. Use `context.isLoading` for progress and `context.latestFailure` to
+[show a retry alongside retained rows](presentation-policies.md#show-a-failure-alongside-retained-content).
 
 Every consumer shares the property’s one connection. Hiding or removing content does not stop it
 while its model lives. Releasing the model cancels the source even when something else retains its

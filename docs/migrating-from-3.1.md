@@ -1,12 +1,14 @@
 # Moving from Ensemble 3.1
 
 Moving from [v3.1.0](https://github.com/mtzaquia/ensemble/tree/v3.1.0) to
-[4.0.0-beta.3](../README.md#install) requires source changes. Pin the beta and check
-that `Package.resolved` lists `4.0.0-beta.3` for `ensemble`. Start by checking
+[4.0.0-beta.4](../README.md#install) requires source changes. Pin the beta and check
+that `Package.resolved` lists `4.0.0-beta.4` for `ensemble`. Start by checking
 **what users see after a failed refresh**, even in views that still compile.
 
 | Removed in 4.0 | Migration |
 | --- | --- |
+| `AsyncContentSource` | Receive `{ value, context in … }`. Use `context.isPlaceholder` for redaction, `context.isLoading` for progress, and `context.latestFailure` for a retained error. |
+| `failure: { error, retry in … }` | Receive `failure: { failure in … }` and use `failure.error` and `failure.retry`. |
 | `AsyncContentLoadingPolicy`, `AsyncContentFailurePolicy`, `AsyncContentFailureFallbackPolicy` and four initializers | Use [`placeholder:` and `retaining:`](presentation-policies.md#migrate-existing-calls). Update wrappers that expose these types too. |
 | `@ViewDataSource(make:)` with or without `id:` | Rename `make:` to `stream:`. Choose a [refresh policy](#update-source-declarations). Keep `initial:` and convert `receive:` to `map:`. |
 | `ViewDataLoadableSource` and `@ViewDataSource(updates:)` with or without `id:` | Rename `updates:` to `producer:`. Conform to [`ViewDataProducer`](source-backed-data.md#migrate-a-v31-producer) and move custom mapping into the producer. |
@@ -19,13 +21,15 @@ and reload entry points carry over. Plain sequences need no additional conforman
 
 ## Check existing calls first
 
-### A retry button can disappear
+### Update both builders
 
-In 3.1 a failure builder replaced successful content after a failed refresh. A call with
-only content and failure builders now selects a new initializer with `retaining: .always`.
-That call still compiles. When usable data remains, the content
-stays visible and the failure builder, including any retry button inside it, stays hidden.
-The error is still available through `data.phase`.
+For regular and `unwrapping:` calls, change the second content parameter to `AsyncContentContext`
+and the failure parameter to `AsyncContentFailure`. These changes also apply when updating
+from beta.3. A content builder that ignores its second parameter can keep `{ value, _ in … }`.
+
+In 3.1 a failure builder replaced successful content after a failed refresh. With the new default
+`retaining: .always`, usable content stays visible. Show the retry button alongside those rows
+using [`context.latestFailure`](presentation-policies.md#show-a-failure-alongside-retained-content).
 
 | Situation | 3.1 | 4.0 default |
 | --- | --- | --- |
@@ -34,14 +38,14 @@ The error is still available through `data.phase`.
 | Refresh fails, usable data and no failure builder | Retained content | Retained content |
 | Refresh in progress with usable data | Retained content | Retained content |
 
-To keep the previous failure view, change just the initializer.
+To replace the rows on every failure, pass `retaining: .unlessFailure`.
 
 ```swift
 AsyncContent(model.entries, retaining: .unlessFailure) { entries, _ in
   EntryRows(entries)
-} failure: { error, retry in
-  Text(error.localizedDescription)
-  if let retry { Button("Try again") { retry() } }
+} failure: { failure in
+  Text(failure.error.localizedDescription)
+  if let retry = failure.retry { Button("Try again") { retry() } }
 }
 ```
 

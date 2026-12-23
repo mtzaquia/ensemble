@@ -13,7 +13,7 @@ finite request. Cached refresh uses `refresh: .perform` to await work while obse
 ## Run a scenario
 
 The sample builds Ensemble from the parent directory. Use the same checkout for both.
-The `AsyncContentContext` and `AsyncContentFailure` examples require the development version.
+The `AsyncContentContext` and `AsyncContentFailure` examples use [Ensemble 4.0.0-beta.4](../README.md#install).
 
 Open `SampleApp/SampleApp.xcodeproj` and run the `SampleApp` scheme on an iOS 17 or newer
 simulator. For a direct launch into one screen, pass:

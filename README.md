@@ -32,16 +32,16 @@ AsyncContent(viewModel.entries) { entries, _ in
 
 ## Install
 
-These guides cover [Ensemble 4.0.0-beta.3](CHANGELOG.md#v400-beta3). The beta requires
+These guides cover [Ensemble 4.0.0-beta.4](CHANGELOG.md#v400-beta4). The beta requires
 Swift 6.3 or later and supports iOS 17+ and macOS 14+. For the stable release, use the
 [3.1 installation instructions and guides](https://github.com/mtzaquia/ensemble/tree/v3.1.0#readme).
 
 In Xcode, add `https://github.com/mtzaquia/ensemble.git` as a package dependency.
-Choose **Exact Version** and enter `4.0.0-beta.3`. In `Package.swift`, pin the same version.
+Choose **Exact Version** and enter `4.0.0-beta.4`. In `Package.swift`, pin the same version.
 
 ```swift
 dependencies: [
-  .package(url: "https://github.com/mtzaquia/ensemble.git", exact: "4.0.0-beta.3"),
+  .package(url: "https://github.com/mtzaquia/ensemble.git", exact: "4.0.0-beta.4"),
 ]
 ```
 
@@ -51,9 +51,9 @@ Source properties use the `EnsembleMacros` compiler plugin. Approve Xcode’s ma
 prompt and configure macro trust for unattended builds.
 
 **Upgrading from 3.1?** Follow the [migration guide](docs/migrating-from-3.1.md) to
-update source declarations, placeholders and animations. Check failed refreshes even
-where the code still compiles. By default, `AsyncContent` keeps usable content visible
-and hides the failure builder, including its retry button.
+update builders, source declarations, placeholders and animations. By default, `AsyncContent`
+keeps usable content visible after a failed refresh. Use `context.latestFailure` to show a
+retry button alongside that content.
 
 ## Five-minute start
 
@@ -220,7 +220,13 @@ See [Source-backed data and v3 migration](docs/source-backed-data.md).
 The `AsyncContent` initializers default to `retaining: .always`. Pass
 `retaining: .unlessFailure` to replace usable content with the failure view on a failed refresh.
 
-Pass `placeholder: .value(rows)` for skeletons and redact only `source == .placeholder`.
+The content builder receives the value and an `AsyncContentContext`. Redact only when
+`context.isPlaceholder` is true and show progress with `context.isLoading`. To keep retry
+available after a failed refresh, [read `context.latestFailure`](docs/presentation-policies.md#show-a-failure-alongside-retained-content).
+It supplies the same `AsyncContentFailure` type as the failure builder, including `error` and
+an optional `retry` action.
+
+Pass `placeholder: .value(rows)` for skeletons.
 Use `placeholder: enabled ? .value(rows) : .none` to choose at runtime, including with
 [`unwrapping:`](docs/presentation-policies.md#render-optional-values).
 Successful empty collections and successful optional `nil` remain distinct from unavailable data.

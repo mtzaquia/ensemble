@@ -1,5 +1,16 @@
 # Release notes
 
+## v4.0.0-beta.4
+
+- **Breaking change** — Both regular and `unwrapping:` content builders receive
+  `AsyncContentContext` in place of `AsyncContentSource`. Use `context.isPlaceholder` for
+  redaction, `context.isLoading` for progress and `context.latestFailure` for inline recovery.
+- The failure builder takes one `AsyncContentFailure` with `error` and optional `retry`.
+  [Share the same failure view](docs/presentation-policies.md#show-a-failure-alongside-retained-content)
+  between a failed first load and a refresh that keeps earlier content visible.
+
+[Migration from 3.1](docs/migrating-from-3.1.md) · [Full changelog](https://github.com/mtzaquia/ensemble/compare/v3.1.0...v4.0.0-beta.4)
+
 ## v4.0.0-beta.3
 
 - Fixed `AsyncContent` getting stuck on an old value when a separate host copied an animated
