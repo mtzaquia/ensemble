@@ -42,19 +42,19 @@ struct AsyncContentTests {
 
         _ = AsyncContent(data) { value, _ in
             Text("\(value)")
-        } failure: { error, _ in
-            Text(error.localizedDescription)
+        } failure: { failure in
+            Text(failure.error.localizedDescription)
         }
 
         _ = AsyncContent(
             data,
             placeholder: .value(0),
             retaining: .unlessFailure
-        ) { value, source in
-            Text("\(value)-\(String(describing: source))")
-        } failure: { error, retry in
-            Button(error.localizedDescription) {
-                retry?()
+        ) { value, context in
+            Text("\(value)").disabled(context.isLoading)
+        } failure: { failure in
+            Button(failure.error.localizedDescription) {
+                failure.retry?()
             }
         }
 
@@ -64,8 +64,8 @@ struct AsyncContentTests {
 
         _ = AsyncContent(data, retaining: .always) { value, _ in
             Text("\(value)")
-        } failure: { error, _ in
-            Text(error.localizedDescription)
+        } failure: { failure in
+            Text(failure.error.localizedDescription)
         }
 
         _ = AsyncContent(data, retaining: .unlessFailure) { value, _ in
@@ -80,8 +80,8 @@ struct AsyncContentTests {
 
         _ = AsyncContent(unwrapping: optionalData) { value, _ in
             Text("\(value)")
-        } failure: { error, _ in
-            Text(error.localizedDescription)
+        } failure: { failure in
+            Text(failure.error.localizedDescription)
         }
     }
 
@@ -98,8 +98,8 @@ struct AsyncContentTests {
 
             _ = AsyncContent(data) { value, _ in
                 Text("\(value)")
-            } failure: { error, _ in
-                Text(error.localizedDescription)
+            } failure: { failure in
+                Text(failure.error.localizedDescription)
             }
             .asyncContentAnimations(phase: animation)
 
@@ -110,8 +110,8 @@ struct AsyncContentTests {
 
             _ = AsyncContent(unwrapping: optionalData) { value, _ in
                 Text("\(value)")
-            } failure: { error, _ in
-                Text(error.localizedDescription)
+            } failure: { failure in
+                Text(failure.error.localizedDescription)
             }
             .asyncContentAnimations(phase: animation)
         }
@@ -388,40 +388,85 @@ struct AsyncContentTests {
 
     @Test("Latest and retained share an animation category distinct from placeholders")
     func successfulPresentationCategories() {
-        let latest = AsyncContentRendering<Int>.content(1, .latest)
-        let retained = AsyncContentRendering<Int>.content(1, .retained)
-        let placeholder = AsyncContentRendering<Int>.content(1, .placeholder)
+        let data = ViewData<Int>()
+        let view = AsyncContent(data, placeholder: .value(0)) { _, _ in Text("Value") }
+        #expect(view.rendering.kind == .placeholder)
+        data.set(1)
+        #expect(view.rendering.kind == .content)
+        data.beginLoading()
+        #expect(view.rendering.kind == .content)
+        data.fail(TestError.expected)
+        #expect(view.rendering.kind == .content)
+    }
 
-        #expect(latest.kind == .content)
-        #expect(retained.kind == .content)
-        #expect(placeholder.kind == .placeholder)
+    @Test("Retained content carries its failure through retry and silent completion")
+    func retainedFailureContext() throws {
+        let data = ViewData<Int>()
+        let view = AsyncContent(data, placeholder: .value(0)) { _, _ in Text("Value") }
+        let empty = try #require(view.rendering.content?.context)
+        #expect(empty.isPlaceholder)
+        #expect(!empty.isLoading)
+        #expect(empty.latestFailure == nil)
+        data.beginLoading()
+        let loading = try #require(view.rendering.content?.context)
+        #expect(loading.isPlaceholder && loading.isLoading)
+        #expect(loading.latestFailure == nil)
+
+        var retries = 0
+        data.installRetryAction(ViewDataRetryAction { retries += 1 })
+        data.replace(value: .available(7), error: TestError.expected)
+        let retained = try #require(view.rendering.content)
+        #expect(retained.value == 7)
+        #expect(!retained.context.isPlaceholder && !retained.context.isLoading)
+        let failure = try #require(retained.context.latestFailure)
+        #expect(failure.error as? TestError == .expected)
+        let retry = try #require(failure.retry)
+        retry()
+        #expect(retries == 1)
+
+        let token = data.beginLoading()
+        let retrying = try #require(view.rendering.content?.context)
+        #expect(retrying.isLoading)
+        #expect(retrying.latestFailure?.error as? TestError == .expected)
+        data.finishLoading(token)
+        #expect(view.rendering.content?.context.isLoading == false)
+        #expect(view.rendering.content?.context.latestFailure?.error as? TestError == .expected)
+        data.removeRetryAction()
+        #expect(view.rendering.content?.context.latestFailure?.retry == nil)
+        data.set(8)
+        #expect(view.rendering.content?.context.latestFailure == nil)
+        data.fail(TestError.subsequent)
+        #expect(view.rendering.content?.context.latestFailure?.error as? TestError == .subsequent)
+        data.reset()
+        #expect(view.rendering.content?.context.isPlaceholder == true)
+        #expect(view.rendering.content?.context.latestFailure == nil)
     }
 
     @Test("A placeholder keeps real content through refresh and failure by default")
     func placeholderDefaultsToAlways() {
         let data = ViewData<[Int]>()
-        let rows = AsyncContent(data, placeholder: .value([0])) { _, _ in Text("Rows") } failure: { _, _ in
+        let rows = AsyncContent(data, placeholder: .value([0])) { _, _ in Text("Rows") } failure: { _ in
             Text("Failure")
         }
         let badge = AsyncContent(data, placeholder: .value([0])) { _, _ in Text("Badge") }
-        #expect(rows.rendering.content?.source == .placeholder)
-        #expect(badge.rendering.content?.source == .placeholder)
+        #expect(rows.rendering.content?.context.isPlaceholder == true)
+        #expect(badge.rendering.content?.context.isPlaceholder == true)
 
         data.set([])
         data.beginLoading()
-        #expect(rows.rendering.content?.source == .retained)
+        #expect(rows.rendering.content?.context.isLoading == true)
         #expect(rows.rendering.content?.value == [])
         data.fail(TestError.expected)
-        #expect(rows.rendering.content?.source == .retained)
-        #expect(badge.rendering.content?.source == .retained)
+        #expect(rows.rendering.content?.context.latestFailure?.error as? TestError == .expected)
+        #expect(badge.rendering.content?.context.latestFailure?.error as? TestError == .expected)
         data.reset()
-        #expect(rows.rendering.content?.source == .placeholder)
+        #expect(rows.rendering.content?.context.isPlaceholder == true)
     }
 
     @Test("Initializers retain content by default with a failure builder")
     func defaultRetentionWithFailureBuilder() {
         let data = ViewData<Int>()
-        let rows = AsyncContent(data) { _, _ in Text("Rows") } failure: { _, _ in Text("Error") }
+        let rows = AsyncContent(data) { _, _ in Text("Rows") } failure: { _ in Text("Error") }
 
         data.fail(TestError.expected)
         #expect(rows.rendering.kind == .failure)
@@ -431,38 +476,38 @@ struct AsyncContentTests {
         data.beginLoading()
         data.fail(TestError.subsequent)
         #expect(data.phase.kind == .failure)
-        #expect(rows.rendering.content?.source == .retained)
+        #expect(rows.rendering.content?.context.latestFailure?.error as? TestError == .subsequent)
         #expect(rows.rendering.content?.value == 42)
     }
 
     @Test("Retention is local to each view during failure and retry")
     func retentionDuringFailureAndRetry() {
         let data = ViewData(.available(42))
-        let retained = AsyncContent(data, retaining: .always) { _, _ in Text("Value") } failure: { _, _ in
+        let retained = AsyncContent(data, retaining: .always) { _, _ in Text("Value") } failure: { _ in
             Text("Failure")
         }
         let replaced = AsyncContent(data, placeholder: .value(0), retaining: .unlessFailure) { _, _ in
             Text("Value")
-        } failure: { _, _ in Text("Failure") }
+        } failure: { _ in Text("Failure") }
         let hidden = AsyncContent(data, retaining: .unlessFailure) { _, _ in Text("Value") }
         let plain = AsyncContent(data) { _, _ in Text("Value") }
 
         data.beginLoading()
-        #expect(replaced.rendering.content?.source == .retained)
-        #expect(hidden.rendering.content?.source == .retained)
+        #expect(replaced.rendering.content?.context.isLoading == true)
+        #expect(hidden.rendering.content?.context.isLoading == true)
         data.fail(TestError.expected)
-        #expect(retained.rendering.content?.source == .retained)
+        #expect(retained.rendering.content?.context.latestFailure?.error as? TestError == .expected)
         #expect(replaced.rendering.kind == .failure)
         #expect(hidden.rendering.isHidden)
-        #expect(plain.rendering.content?.source == .retained)
+        #expect(plain.rendering.content?.context.latestFailure?.error as? TestError == .expected)
         #expect(data.latestValue == .available(42))
 
         data.beginLoading()
         #expect(replaced.rendering.kind == .failure)
-        #expect(hidden.rendering.content?.source == .retained)
+        #expect(hidden.rendering.content?.context.isLoading == true)
         data.set(43)
         #expect(replaced.rendering.content?.value == 43)
-        #expect(hidden.rendering.content?.source == .latest)
+        #expect(hidden.rendering.content?.context.isPlaceholder == false)
     }
 
     @Test("An explicit nil placeholder is distinct from no placeholder")
@@ -473,10 +518,10 @@ struct AsyncContentTests {
         #expect(hidden.rendering.isHidden)
         let placeholder = try #require(standard.rendering.content)
         #expect(placeholder.value == nil)
-        #expect(placeholder.source == .placeholder)
+        #expect(placeholder.context.isPlaceholder)
         data.set(nil)
-        #expect(hidden.rendering.content?.source == .latest)
-        #expect(standard.rendering.content?.source == .latest)
+        #expect(hidden.rendering.content?.context.isPlaceholder == false)
+        #expect(standard.rendering.content?.context.isPlaceholder == false)
     }
 
     @Test("Unwrapping with .none stays hidden through loading, nil success and refresh")
@@ -485,7 +530,7 @@ struct AsyncContentTests {
         let plain = AsyncContent(unwrapping: data, placeholder: .none) { value, _ in Text(String(value)) }
         let withFailure = AsyncContent(unwrapping: data, placeholder: .none) { value, _ in
             Text(String(value))
-        } failure: { _, _ in Text("Failure") }
+        } failure: { _ in Text("Failure") }
 
         func expectHidden() {
             #expect(plain.rendering.isHidden)
@@ -504,9 +549,9 @@ struct AsyncContentTests {
         #expect(plain.rendering.isHidden)
         #expect(withFailure.rendering.kind == .failure)
         data.set(42)
-        #expect(plain.rendering.content?.source == .latest)
+        #expect(plain.rendering.content?.context.isPlaceholder == false)
         data.beginLoading()
-        #expect(withFailure.rendering.content?.source == .retained)
+        #expect(withFailure.rendering.content?.context.isLoading == true)
         #expect(withFailure.rendering.content?.value == 42)
     }
 
@@ -515,23 +560,23 @@ struct AsyncContentTests {
         let data = ViewData<Int?>(.available(nil))
         let retained = AsyncContent(unwrapping: data, retaining: .always) { _, _ in
             Text("Value")
-        } failure: { _, _ in Text("Failure") }
+        } failure: { _ in Text("Failure") }
         let hidden = AsyncContent(unwrapping: data, retaining: .unlessFailure) { _, _ in Text("Value") }
         let fallback = AsyncContent(unwrapping: data, placeholder: .value(0)) { _, _ in Text("Value") }
-        let defaultView = AsyncContent(unwrapping: data) { _, _ in Text("Value") } failure: { _, _ in
+        let defaultView = AsyncContent(unwrapping: data) { _, _ in Text("Value") } failure: { _ in
             Text("Failure")
         }
         #expect(fallback.rendering.isHidden)
         data.beginLoading()
-        #expect(fallback.rendering.content?.source == .placeholder)
+        #expect(fallback.rendering.content?.context.isPlaceholder == true)
         data.fail(TestError.expected)
         #expect(retained.rendering.kind == .failure)
         #expect(defaultView.rendering.kind == .failure)
         data.replace(value: .available(42), error: TestError.expected)
-        #expect(retained.rendering.content?.source == .retained)
+        #expect(retained.rendering.content?.context.latestFailure?.error as? TestError == .expected)
         #expect(fallback.rendering.content?.value == 42)
         #expect(hidden.rendering.isHidden)
-        #expect(defaultView.rendering.content?.source == .retained)
+        #expect(defaultView.rendering.content?.context.latestFailure?.error as? TestError == .expected)
     }
 
     @Test("Retry changes update builder input without changing the rendering category")
@@ -540,16 +585,16 @@ struct AsyncContentTests {
         data.fail(TestError.expected)
         let content = AsyncContent(data) { value, _ in
             Text("\(value)")
-        } failure: { error, retry in
-            Button(error.localizedDescription) { retry?() }
+        } failure: { failure in
+            Button(failure.error.localizedDescription) { failure.retry?() }
         }
         let withoutRetry = content.rendering
 
         data.installRetryAction(ViewDataRetryAction {})
 
         let withRetry = content.rendering
-        #expect(withoutRetry.failure?.retryAction == nil)
-        #expect(withRetry.failure?.retryAction != nil)
+        #expect(withoutRetry.failure?.retry == nil)
+        #expect(withRetry.failure?.retry != nil)
         #expect(withoutRetry.kind == .failure)
         #expect(withRetry.kind == .failure)
     }
@@ -563,7 +608,7 @@ struct AsyncContentTests {
 
         let presentation = try #require(content.rendering.content)
         #expect(presentation.value == 42)
-        #expect(presentation.source == .latest)
+        #expect(!presentation.context.isPlaceholder && !presentation.context.isLoading && presentation.context.latestFailure == nil)
     }
 
     @Test("Unwrapping omits a successful nil value")
@@ -585,7 +630,7 @@ struct AsyncContentTests {
 
         let presentation = try #require(content.rendering.content)
         #expect(presentation.value == nil)
-        #expect(presentation.source == .latest)
+        #expect(!presentation.context.isPlaceholder && !presentation.context.isLoading && presentation.context.latestFailure == nil)
     }
 
     @Test("Empty presentation uses a supplied placeholder immediately")
@@ -600,7 +645,7 @@ struct AsyncContentTests {
         }
         let placeholder = try #require(placeholderContent.rendering.content)
         #expect(placeholder.value == 10)
-        #expect(placeholder.source == .placeholder)
+        #expect(placeholder.context.isPlaceholder)
 
         let optionalData = ViewData<Int?>()
         let unwrappedContent = AsyncContent(
@@ -611,7 +656,7 @@ struct AsyncContentTests {
         }
         let unwrappedPlaceholder = try #require(unwrappedContent.rendering.content)
         #expect(unwrappedPlaceholder.value == 20)
-        #expect(unwrappedPlaceholder.source == .placeholder)
+        #expect(unwrappedPlaceholder.context.isPlaceholder)
 
         let retainedContent = AsyncContent(data, retaining: .always) { value, _ in
             Text("\(value)")
@@ -644,7 +689,7 @@ struct AsyncContentTests {
 
         let presentation = try #require(content.rendering.content)
         #expect(presentation.value == 10)
-        #expect(presentation.source == .placeholder)
+        #expect(presentation.context.isPlaceholder)
     }
 
     @Test("Unwrapping treats a retained nil as unavailable after failure")
@@ -657,8 +702,8 @@ struct AsyncContentTests {
             retaining: .always
         ) { value, _ in
             Text("\(value)")
-        } failure: { error, _ in
-            Text(error.localizedDescription)
+        } failure: { failure in
+            Text(failure.error.localizedDescription)
         }
 
         let error = try #require(content.rendering.failure?.error as? TestError)
@@ -671,20 +716,20 @@ struct AsyncContentTests {
         data.replace(value: .available(nil), error: TestError.expected)
         let standard = AsyncContent(data, placeholder: .value(10)) { _, _ in
             Text("Value")
-        } failure: { _, _ in Text("Failure") }
+        } failure: { _ in Text("Failure") }
         let unwrapped = AsyncContent(unwrapping: data, placeholder: .value(10)) { _, _ in
             Text("Value")
-        } failure: { _, _ in Text("Failure") }
+        } failure: { _ in Text("Failure") }
 
         let token = data.beginLoading()
         let retained = try #require(standard.rendering.content)
         #expect(retained.value == nil)
-        #expect(retained.source == .retained)
+        #expect(retained.context.latestFailure?.error as? TestError == .expected)
         #expect(unwrapped.rendering.failure?.error as? TestError == .expected)
 
         data.set(42)
         data.finishLoading(token)
-        #expect(standard.rendering.content?.source == .latest)
+        #expect(standard.rendering.content?.context.isPlaceholder == false)
         #expect(unwrapped.rendering.content?.value == 42)
     }
 
@@ -709,7 +754,7 @@ struct AsyncContentTests {
         let successfulContent = contentWithoutPlaceholder(data)
         let success = try #require(successfulContent.rendering.content)
         #expect(success.value == 42)
-        #expect(success.source == .latest)
+        #expect(!success.context.isPlaceholder && !success.context.isLoading && success.context.latestFailure == nil)
 
         data.fail(TestError.expected)
         data.beginLoading()
@@ -720,6 +765,37 @@ struct AsyncContentTests {
             subsequentContent.rendering.failure?.error as? TestError
         )
         #expect(subsequentError == .subsequent)
+    }
+
+    @Test("The inline failure retries a bound source without replacing its retained value")
+    func retryRetainedFailure() async throws {
+        var continuations: [AsyncStream<Result<Int, TestError>>.Continuation] = []
+        let fixture = SourceFixture<Int, _>(.available(7), make: {
+            let (stream, continuation) = AsyncStream<Result<Int, TestError>>.makeStream()
+            continuations.append(continuation)
+            return stream
+        })
+        defer { withExtendedLifetime(fixture) {} }
+        let data = fixture.data
+        let view = AsyncContent(data) { _, _ in Text("Value") }
+        data.connect()
+        try #require(await eventually { continuations.count == 1 })
+        continuations[0].yield(.failure(.expected))
+        try #require(await eventually { data.phase.kind == .failure })
+        let retry = try #require(view.rendering.content?.context.latestFailure?.retry)
+        retry()
+        try #require(await eventually { continuations.count == 2 && data.phase.kind == .loading })
+        let retrying = try #require(view.rendering.content)
+        #expect(retrying.value == 7)
+        #expect(retrying.context.isLoading)
+        #expect(retrying.context.latestFailure?.error as? TestError == .expected)
+        continuations[1].yield(.success(42))
+        try #require(await eventually { data.phase.kind == .success })
+        let result = try #require(view.rendering.content)
+        #expect(result.value == 42)
+        #expect(!result.context.isLoading)
+        #expect(result.context.latestFailure == nil)
+        continuations[1].finish()
     }
 
     @Test("Retry keeps failure content ahead of a placeholder until the next result")
@@ -741,7 +817,7 @@ struct AsyncContentTests {
         let initialFailure = try #require(placeholderLoadingContent(data).rendering.failure)
         #expect(initialFailure.error as? TestError == .expected)
 
-        let firstRetry = try #require(initialFailure.retryAction)
+        let firstRetry = try #require(initialFailure.retry)
         firstRetry()
         try #require(await eventually { continuations.count == 2 && data.phase.kind == .loading })
 
@@ -756,7 +832,7 @@ struct AsyncContentTests {
         let subsequentFailure = try #require(placeholderLoadingContent(data).rendering.failure)
         #expect(subsequentFailure.error as? TestError == .subsequent)
 
-        let secondRetry = try #require(subsequentFailure.retryAction)
+        let secondRetry = try #require(subsequentFailure.retry)
         secondRetry()
         try #require(await eventually { continuations.count == 3 && data.phase.kind == .loading })
 
@@ -770,7 +846,7 @@ struct AsyncContentTests {
 
         let success = try #require(placeholderLoadingContent(data).rendering.content)
         #expect(success.value == 42)
-        #expect(success.source == .latest)
+        #expect(!success.context.isPlaceholder && !success.context.isLoading && success.context.latestFailure == nil)
 
         continuations[2].finish()
     }
@@ -783,8 +859,8 @@ struct AsyncContentTests {
             retaining: .unlessFailure
         ) { value, _ in
             Text("\(value)")
-        } failure: { error, _ in
-            Text(error.localizedDescription)
+        } failure: { failure in
+            Text(failure.error.localizedDescription)
         }
     }
 
@@ -797,8 +873,8 @@ struct AsyncContentTests {
             retaining: .unlessFailure
         ) { value, _ in
             Text("\(value)")
-        } failure: { error, _ in
-            Text(error.localizedDescription)
+        } failure: { failure in
+            Text(failure.error.localizedDescription)
         }
     }
 
@@ -836,17 +912,17 @@ private extension AsyncContentRendering {
         }
     }
 
-    var content: (value: Value, source: AsyncContentSource)? {
-        if case .content(let value, let source) = self {
-            (value, source)
+    var content: (value: Value, context: AsyncContentContext)? {
+        if case .content(let value, let context) = self {
+            (value, context)
         } else {
             nil
         }
     }
 
-    var failure: (error: any Error, retryAction: ViewDataRetryAction?)? {
-        if case .failure(let error, let retryAction) = self {
-            (error, retryAction)
+    var failure: AsyncContentFailure? {
+        if case .failure(let failure) = self {
+            failure
         } else {
             nil
         }

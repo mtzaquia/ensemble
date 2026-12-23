@@ -37,11 +37,11 @@ struct SourceHostingTests {
         let model = HostedModel(useCase: useCase, initial: .unavailable)
         defer { withExtendedLifetime(model) {} }
         let probe = HandoffProbe()
-        let host = NSHostingView(rootView: AsyncContent(model.data) { value, source in
-            HandoffMarker(value: value, source: source, probe: probe)
+        let host = NSHostingView(rootView: AsyncContent(model.data) { value, context in
+            HandoffMarker(value: value, presentation: context, probe: probe)
         })
         host.frame = NSRect(x: 0, y: 0, width: 300, height: 300)
-        try await render(host) { probe.lastSample == "42-latest" }
+        try await render(host) { probe.lastSample == "42-ready" }
         #expect(useCase.connections == 1)
         #expect(model.data.latestValue == .available(42))
         #expect(useCase.refreshes == 0)
@@ -60,7 +60,7 @@ struct SourceHostingTests {
         #expect(useCase.connections == 0)
         #expect(probe.lastSample == nil)
         model.start()
-        try await render(host) { probe.lastSample == "42-latest" }
+        try await render(host) { probe.lastSample == "42-ready" }
         #expect(useCase.connections == 1)
         #expect(useCase.refreshes == 0)
     }
@@ -72,13 +72,13 @@ struct SourceHostingTests {
         let probe = HandoffProbe()
         let host = NSHostingView(rootView: GatedSourceContent(model: model, probe: probe))
         host.frame = NSRect(x: 0, y: 0, width: 300, height: 300)
-        try await render(host) { probe.lastSample == "41-latest" && useCase.connections == 1 }
+        try await render(host) { probe.lastSample == "41-ready" && useCase.connections == 1 }
         model.showsContent = false
         host.layoutSubtreeIfNeeded()
         useCase.continuation?.yield(.success(42))
         try await render(host) { model.data.latestValue == .available(42) }
         model.showsContent = true
-        try await render(host) { probe.lastSample == "42-latest" }
+        try await render(host) { probe.lastSample == "42-ready" }
         #expect(useCase.connections == 1)
         #expect(useCase.refreshes == 0)
     }
@@ -95,7 +95,7 @@ struct SourceHostingTests {
         window.contentView = host
         window.orderFront(nil)
         defer { window.orderOut(nil) }
-        try await render(host) { probe.samples.contains("41-latest") }
+        try await render(host) { probe.samples.contains("41-ready") }
         let previous = model.data
         let replacement = HostedSource()
         replacement.deliversOnRefresh = false
@@ -103,18 +103,18 @@ struct SourceHostingTests {
         try await render(host) { replacement.connections == 1 }
         #expect(model.data === previous)
         #expect(replacement.refreshes == 0)
-        #expect(probe.lastSample == "41-latest")
+        #expect(probe.lastSample == "41-ready")
         let reload = Task { await model.data.reload() }
         defer { reload.cancel() }
-        try await render(host) { probe.samples.contains("41-retained") }
+        try await render(host) { probe.samples.contains("41-loading") }
         // Give source startup's metadata and loading updates a frame to render as well.
         try await Task.sleep(for: .milliseconds(30))
         host.layoutSubtreeIfNeeded()
-        #expect(probe.lastSample == "41-retained")
+        #expect(probe.lastSample == "41-loading")
         #expect(model.data.latestValue == .available(41))
         replacement.completeRefresh(with: 99)
         await reload.value
-        try await render(host) { probe.samples.contains("99-latest") }
+        try await render(host) { probe.samples.contains("99-ready") }
         #expect(model.data.latestValue == .available(99))
     }
 
@@ -194,8 +194,8 @@ private struct GatedSourceContent: View {
     let probe: HandoffProbe
     var body: some View {
         if model.showsContent && model.hasContent {
-            AsyncContent(model.data) { value, source in
-                HandoffMarker(value: value, source: source, probe: probe)
+            AsyncContent(model.data) { value, context in
+                HandoffMarker(value: value, presentation: context, probe: probe)
             }
         } else {
             Text("Waiting for content")
@@ -208,9 +208,9 @@ private struct HostedList: View {
     let probe: HandoffProbe
     var body: some View {
         List {
-            AsyncContent(model.data, placeholder: .value(0)) { value, source in
+            AsyncContent(model.data, placeholder: .value(0)) { value, context in
                 Section("Source") {
-                    HandoffMarker(value: value, source: source, probe: probe)
+                    HandoffMarker(value: value, presentation: context, probe: probe)
                 }
             }
             Text("Unrelated row")
@@ -220,11 +220,13 @@ private struct HostedList: View {
 
 private struct HandoffMarker: NSViewRepresentable {
     let value: Int
-    let source: AsyncContentSource
+    let presentation: AsyncContentContext
     let probe: HandoffProbe
     func makeNSView(context: Context) -> NSTextField { NSTextField(labelWithString: "") }
     func updateNSView(_ view: NSTextField, context: Context) {
         view.stringValue = "\(value)"
+        let state = presentation.isLoading ? "loading" : "ready"
+        let source = presentation.isPlaceholder ? "placeholder" : state
         probe.samples.insert("\(value)-\(source)")
         probe.lastSample = "\(value)-\(source)"
     }

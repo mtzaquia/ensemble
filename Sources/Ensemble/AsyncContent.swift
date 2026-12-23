@@ -22,16 +22,31 @@
 
 import SwiftUI
 
-/// The origin of a value rendered by ``AsyncContent``.
-public nonisolated enum AsyncContentSource: Hashable, Sendable {
-    /// The latest successful value, whether supplied directly or by a bound source.
-    case latest
+/// The failure presented by ``AsyncContent``, either alongside retained content or in its failure view.
+public struct AsyncContentFailure {
+    /// The error from the latest failed operation or source update.
+    public let error: any Error
 
-    /// A previous successful value retained while the current phase is loading or failed.
-    case retained
+    /// Reloads the bound source. Ordinary one-shot loads and streams with disabled reload offer no retry.
+    public let retry: ViewDataRetryAction?
+}
 
-    /// A caller-supplied placeholder shown while empty or loading without a renderable value.
-    case placeholder
+/// The presentation state captured with the value passed to an ``AsyncContent`` builder.
+///
+/// Use this snapshot to render progress or a refresh failure alongside the value.
+/// A placeholder can appear before loading starts, and real content can stay visible during loading.
+public struct AsyncContentContext {
+    /// Whether the builder received the supplied placeholder instead of a successful value.
+    public let isPlaceholder: Bool
+
+    /// Whether a load or refresh is in progress, including a retry.
+    public let isLoading: Bool
+
+    /// The latest unresolved failure, including while a retry is in progress.
+    ///
+    /// A successful value or reset clears the failure. A refresh that returns without
+    /// publishing a new outcome preserves it.
+    public let latestFailure: AsyncContentFailure?
 }
 
 enum AsyncContentFailureRendering {
@@ -53,8 +68,8 @@ enum AsyncContentFailureRendering {
 // source changes between latest, retained, and placeholder presentations.
 enum AsyncContentRendering<Value> {
     case hidden
-    case content(Value, AsyncContentSource)
-    case failure(any Error, ViewDataRetryAction?)
+    case content(Value, AsyncContentContext)
+    case failure(AsyncContentFailure)
 }
 
 enum AsyncContentRenderingKind: Equatable {
@@ -68,8 +83,7 @@ extension AsyncContentRendering {
     var kind: AsyncContentRenderingKind {
         switch self {
         case .hidden: .hidden
-        case .content(_, .placeholder): .placeholder
-        case .content: .content
+        case .content(_, let context): context.isPlaceholder ? .placeholder : .content
         case .failure: .failure
         }
     }
@@ -170,8 +184,8 @@ public struct AsyncContent<Value, Content: View, FailureContent: View>: View {
     private let failureRendering: AsyncContentFailureRendering
     @Environment(\.ensembleAnimations) private var animations
     @State private var observation = AsyncContentObservation()
-    private let content: (Value, AsyncContentSource) -> Content
-    private let failureContent: (any Error, ViewDataRetryAction?) -> FailureContent
+    private let content: (Value, AsyncContentContext) -> Content
+    private let failureContent: (AsyncContentFailure) -> FailureContent
 
     public var body: some View {
         // The environment changes for every section. Only pass this source's revision
@@ -198,8 +212,8 @@ public struct AsyncContent<Value, Content: View, FailureContent: View>: View {
         data: AsyncContentData<Value>,
         placeholder: Value?,
         failureRendering: AsyncContentFailureRendering,
-        content: @escaping (Value, AsyncContentSource) -> Content,
-        failureContent: @escaping (any Error, ViewDataRetryAction?) -> FailureContent
+        content: @escaping (Value, AsyncContentContext) -> Content,
+        failureContent: @escaping (AsyncContentFailure) -> FailureContent
     ) {
         self.data = data
         self.placeholder = placeholder
@@ -326,8 +340,8 @@ private struct AsyncContentRenderer<Value, Content: View, FailureContent: View>:
     let coordinator: AsyncContentAnimationCoordinator?
     let placeholder: Value?
     let failureRendering: AsyncContentFailureRendering
-    let content: (Value, AsyncContentSource) -> Content
-    let failureContent: (any Error, ViewDataRetryAction?) -> FailureContent
+    let content: (Value, AsyncContentContext) -> Content
+    let failureContent: (AsyncContentFailure) -> FailureContent
     @Environment(\.ensemblePhaseTransition) private var transition
 
     var body: some View {
@@ -348,23 +362,23 @@ private struct AsyncContentRenderer<Value, Content: View, FailureContent: View>:
         switch rendering {
         case .hidden:
             EmptyView()
-        case .content(let value, let source):
+        case .content(let value, let context):
             if let transition {
                 // Separate structural branches allow a real placeholder transition while
                 // keeping the latest and retained subtree stable across refreshes.
-                if source == .placeholder {
-                    content(value, source).transition(transition)
+                if context.isPlaceholder {
+                    content(value, context).transition(transition)
                 } else {
-                    content(value, source).transition(transition)
+                    content(value, context).transition(transition)
                 }
             } else {
-                content(value, source)
+                content(value, context)
             }
-        case .failure(let error, let retryAction):
+        case .failure(let failure):
             if let transition {
-                failureContent(error, retryAction).transition(transition)
+                failureContent(failure).transition(transition)
             } else {
-                failureContent(error, retryAction)
+                failureContent(failure)
             }
         }
     }
@@ -383,20 +397,28 @@ private extension ViewData.Presentation {
         case .unavailable: nil
         case .available(let value): project(value)
         }
-        if let error, failureRendering.showsFailure(hasValue: projected != nil) {
+        let failure = error.map { AsyncContentFailure(error: $0, retry: retryAction) }
+        if let failure, failureRendering.showsFailure(hasValue: projected != nil) {
             // Keep a visible failure builder in place while retrying.
-            return .failure(error, retryAction)
+            return .failure(failure)
         }
-        return switch phase {
+
+        func content(_ value: Output, isPlaceholder: Bool) -> AsyncContentRendering<Output> {
+            .content(value, AsyncContentContext(
+                isPlaceholder: isPlaceholder,
+                isLoading: loadingToken != nil,
+                latestFailure: failure
+            ))
+        }
+
+        let phase = phase
+        if case .failure = phase, failureRendering == .hidden { return .hidden }
+        if let projected { return content(projected, isPlaceholder: false) }
+        switch phase {
         case .empty, .loading:
-            projected.map { .content($0, .retained) }
-                ?? placeholder.map { .content($0, .placeholder) } ?? .hidden
-        case .success:
-            projected.map { .content($0, .latest) } ?? .hidden
-        case .failure:
-            failureRendering == .hidden
-                ? .hidden
-                : projected.map { .content($0, .retained) } ?? .hidden
+            return placeholder.map { content($0, isPlaceholder: true) } ?? .hidden
+        case .success, .failure:
+            return .hidden
         }
     }
 }

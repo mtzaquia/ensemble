@@ -37,7 +37,8 @@ struct ViewDataSourceTests {
         #expect(data.latestValue == .available(41))
         #expect(data.phase.kind == .success)
         let content = AsyncContent(data, placeholder: .value(0)) { value, _ in Text("\(value)") }
-        guard case .content(41, .latest) = content.rendering else {
+        guard case .content(41, let context) = content.rendering,
+              !context.isPlaceholder, !context.isLoading, context.latestFailure == nil else {
             Issue.record("The first presentation must use the seed")
             return
         }

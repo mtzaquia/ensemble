@@ -53,7 +53,7 @@ public nonisolated enum AsyncContentPlaceholder<Value> {
     /// Show nothing when no value can be rendered. This is the default.
     case none
 
-    /// Pass the supplied value to the content builder with source ``AsyncContentSource/placeholder``.
+    /// Pass the supplied value to the content builder with ``AsyncContentContext/isPlaceholder`` set to `true`.
     /// For optional values, `.value(nil)` supplies a placeholder even though the value is `nil`.
     case value(Value)
 
@@ -76,14 +76,14 @@ extension AsyncContent {
     ///   - data: The presentation state to render.
     ///   - placeholder: The fallback when empty or loading without usable content. Defaults to `.none`.
     ///   - retaining: Whether to keep content after failure. Defaults to `.always`.
-    ///   - content: The value and its source.
-    ///   - failure: A builder receiving the error and an optional retry action.
+    ///   - content: The value and its ``AsyncContentContext``, including any unresolved failure.
+    ///   - failure: A builder receiving the ``AsyncContentFailure`` when it replaces content.
     public init(
         _ data: ViewData<Value>,
         placeholder: AsyncContentPlaceholder<Value> = .none,
         retaining: AsyncContentRetention = .always,
-        @ViewBuilder content: @escaping (Value, AsyncContentSource) -> Content,
-        @ViewBuilder failure: @escaping (any Error, ViewDataRetryAction?) -> FailureContent
+        @ViewBuilder content: @escaping (Value, AsyncContentContext) -> Content,
+        @ViewBuilder failure: @escaping (AsyncContentFailure) -> FailureContent
     ) {
         self.init(
             data: .value(data),
@@ -100,19 +100,19 @@ extension AsyncContent {
     ///   - data: The presentation state to render.
     ///   - placeholder: The fallback when empty or loading without usable content. Defaults to `.none`.
     ///   - retaining: Whether to keep content after failure. Defaults to `.always`.
-    ///   - content: The value and its source.
+    ///   - content: The value and its ``AsyncContentContext``, including any unresolved failure.
     public init(
         _ data: ViewData<Value>,
         placeholder: AsyncContentPlaceholder<Value> = .none,
         retaining: AsyncContentRetention = .always,
-        @ViewBuilder content: @escaping (Value, AsyncContentSource) -> Content
+        @ViewBuilder content: @escaping (Value, AsyncContentContext) -> Content
     ) where FailureContent == EmptyView {
         self.init(
             data: .value(data),
             placeholder: placeholder.fallback,
             failureRendering: retaining.withoutFailureView,
             content: content,
-            failureContent: { _, _ in EmptyView() }
+            failureContent: { _ in EmptyView() }
         )
     }
 
@@ -122,14 +122,14 @@ extension AsyncContent {
     ///   - data: The optional data to unwrap. A successful `nil` renders nothing.
     ///   - placeholder: The fallback when empty or loading without usable content. Defaults to `.none`.
     ///   - retaining: Whether to keep content after failure. Defaults to `.always`.
-    ///   - content: The unwrapped value and its source.
-    ///   - failure: A builder receiving the error and an optional retry action.
+    ///   - content: The unwrapped value and its ``AsyncContentContext``, including any unresolved failure.
+    ///   - failure: A builder receiving the ``AsyncContentFailure`` when it replaces content.
     public init(
         unwrapping data: ViewData<Value?>,
         placeholder: AsyncContentPlaceholder<Value> = .none,
         retaining: AsyncContentRetention = .always,
-        @ViewBuilder content: @escaping (Value, AsyncContentSource) -> Content,
-        @ViewBuilder failure: @escaping (any Error, ViewDataRetryAction?) -> FailureContent
+        @ViewBuilder content: @escaping (Value, AsyncContentContext) -> Content,
+        @ViewBuilder failure: @escaping (AsyncContentFailure) -> FailureContent
     ) {
         self.init(
             data: .optionalValue(data),
@@ -146,19 +146,19 @@ extension AsyncContent {
     ///   - data: The optional data to unwrap. A successful `nil` renders nothing.
     ///   - placeholder: The fallback when empty or loading without usable content. Defaults to `.none`.
     ///   - retaining: Whether to keep content after failure. Defaults to `.always`.
-    ///   - content: The unwrapped value and its source.
+    ///   - content: The unwrapped value and its ``AsyncContentContext``, including any unresolved failure.
     public init(
         unwrapping data: ViewData<Value?>,
         placeholder: AsyncContentPlaceholder<Value> = .none,
         retaining: AsyncContentRetention = .always,
-        @ViewBuilder content: @escaping (Value, AsyncContentSource) -> Content
+        @ViewBuilder content: @escaping (Value, AsyncContentContext) -> Content
     ) where FailureContent == EmptyView {
         self.init(
             data: .optionalValue(data),
             placeholder: placeholder.fallback,
             failureRendering: retaining.withoutFailureView,
             content: content,
-            failureContent: { _, _ in EmptyView() }
+            failureContent: { _ in EmptyView() }
         )
     }
 }

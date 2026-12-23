@@ -59,11 +59,11 @@ struct AsyncContentAnimationTests {
 
         fixture.data.beginLoading()
         try await render(host) {
-            fixture.primary.contains(44, tag: "retained")
-                && fixture.secondary.contains(44, tag: "retained")
+            fixture.primary.contains(44, tag: "loading")
+                && fixture.secondary.contains(44, tag: "loading")
         }
-        #expect(fixture.primary.animation(for: 44, tag: "retained") == nil)
-        #expect(fixture.secondary.animation(for: 44, tag: "retained") == nil)
+        #expect(fixture.primary.animation(for: 44, tag: "loading") == nil)
+        #expect(fixture.secondary.animation(for: 44, tag: "loading") == nil)
     }
 
     @Test("A shared container resolves simultaneous changes in either order", arguments: [false, true], [false, true])
@@ -384,8 +384,9 @@ struct AsyncContentAnimationTests {
         let data = ViewData<Int>()
         let probe = AnimationProbe()
         let host = makeHost(
-            AsyncContent(data, placeholder: .value(0)) { value, source in
-                ProbeView(value: value, tag: String(describing: source), probe: probe)
+            AsyncContent(data, placeholder: .value(0)) { value, context in
+                let tag = context.isLoading ? "loading" : "ready"
+                ProbeView(value: value, tag: context.latestFailure == nil ? tag : "failed", probe: probe)
             }
             .asyncContentAnimations(phase: .easeInOut, content: .snappy)
         )
@@ -398,13 +399,13 @@ struct AsyncContentAnimationTests {
         try await render(host) { probe.contains(2) }
         #expect(probe.animation(for: 2) == .snappy)
         data.beginLoading()
-        try await render(host) { probe.contains(2, tag: "retained") }
+        try await render(host) { probe.contains(2, tag: "loading") }
         data.set(3)
         try await render(host) { probe.contains(3) }
         #expect(probe.animation(for: 3) == .snappy)
         data.replace(value: .available(4), error: AnimationError.expected)
-        try await render(host) { probe.contains(4) }
-        #expect(probe.animation(for: 4) == .snappy)
+        try await render(host) { probe.contains(4, tag: "failed") }
+        #expect(probe.animation(for: 4, tag: "failed") == .snappy)
     }
 
     @Test("Nearer nil choices preserve caller values and disabled updates stay unanimated")
@@ -566,8 +567,8 @@ struct AsyncContentAnimationTests {
         let data = ViewData<Int>()
         let probe = AnimationProbe()
         let host = makeHost(
-            AsyncContent(data, placeholder: .value(0)) { value, source in
-                IdentityProbe(value: source == .retained ? -1 : value, probe: probe)
+            AsyncContent(data, placeholder: .value(0)) { value, context in
+                IdentityProbe(value: context.isLoading ? -1 : value, probe: probe)
             }
             .phaseTransition(separate ? .opacity : nil)
         )
@@ -598,7 +599,7 @@ struct AsyncContentAnimationTests {
         let host = makeHost(
             AsyncContent(data, retaining: .unlessFailure) { value, _ in
                 ProbeView(value: value, probe: probe)
-            } failure: { _, _ in
+            } failure: { _ in
                 ProbeView(value: -1, probe: probe)
             }
             .phaseTransition(transition.animation(attached ? .linear(duration: 0.3) : nil))
@@ -705,13 +706,13 @@ private struct ListAnimationFixture: View {
         .asyncContentAnimations(phase: animation)
     }
 
-    private func rows(_ values: [Int], _: AsyncContentSource) -> some View {
+    private func rows(_ values: [Int], _: AsyncContentContext) -> some View {
         Section("Async") {
             ForEach(values, id: \.self) { id in Text("Row \(id)") }
         }
     }
 
-    private func failure(_: any Error, _: ViewDataRetryAction?) -> some View {
+    private func failure(_: AsyncContentFailure) -> some View {
         Section("Failure") { Text("Failed") }
     }
 }
@@ -801,23 +802,23 @@ private struct AnimationFixture: View {
 
     var body: some View {
         VStack {
-            AsyncContent(data, placeholder: .value(0)) { value, source in
-                ProbeView(value: value, tag: String(describing: source), probe: primary)
-            } failure: { _, _ in
+            AsyncContent(data, placeholder: .value(0)) { value, context in
+                ProbeView(value: value, tag: context.isLoading ? "loading" : "ready", probe: primary)
+            } failure: { _ in
                 ProbeView(value: -1, probe: primary)
             }
             .asyncContentAnimations(phase: phaseAnimation)
 
-            AsyncContent(data, placeholder: .value(0)) { value, source in
-                ProbeView(value: value, tag: String(describing: source), probe: secondary)
-            } failure: { _, _ in
+            AsyncContent(data, placeholder: .value(0)) { value, context in
+                ProbeView(value: value, tag: context.isLoading ? "loading" : "ready", probe: secondary)
+            } failure: { _ in
                 ProbeView(value: -1, probe: secondary)
             }
             .asyncContentAnimations(phase: nil)
 
             VStack {
-                AsyncContent(data, placeholder: .value(0)) { value, source in
-                    ProbeView(value: value, tag: String(describing: source), probe: inherited)
+                AsyncContent(data, placeholder: .value(0)) { value, context in
+                    ProbeView(value: value, tag: context.isLoading ? "loading" : "ready", probe: inherited)
                 }
             }
 

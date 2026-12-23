@@ -39,7 +39,8 @@ struct OwnerSourceTests {
         #expect(data.phase.kind == .success)
         #expect(model.source.connections == 0)
         let content = AsyncContent(data) { value, _ in Text("\(value)") }
-        guard case .content(7, .latest) = content.rendering else {
+        guard case .content(7, let context) = content.rendering,
+              !context.isPlaceholder, !context.isLoading, context.latestFailure == nil else {
             Issue.record("An owner-derived seed must be present in the first rendering")
             return
         }

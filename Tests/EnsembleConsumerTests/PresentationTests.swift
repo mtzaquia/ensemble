@@ -34,24 +34,24 @@ struct PresentationTests {
             static let placeholder = Summary(title: "Loading")
         }
         let data = ViewData<Summary?>()
-        var sources: [AsyncContentSource] = []
+        var contexts: [AsyncContentContext] = []
         func card(enabled: Bool) -> some View {
-            AsyncContent(unwrapping: data, placeholder: enabled ? .value(.placeholder) : .none) { summary, source in
-                sources.append(source)
+            AsyncContent(unwrapping: data, placeholder: enabled ? .value(.placeholder) : .none) { summary, context in
+                contexts.append(context)
                 return Text(summary.title)
             }
         }
 
         let renderer = ImageRenderer(content: card(enabled: false).frame(width: 100, height: 40))
         try #require(renderer.cgImage != nil)
-        #expect(sources.isEmpty)
+        #expect(contexts.isEmpty)
         renderer.content = card(enabled: true).frame(width: 100, height: 40)
         try #require(renderer.cgImage != nil)
-        #expect(sources.last == .placeholder)
-        sources.removeAll()
+        #expect(contexts.last?.isPlaceholder == true)
+        contexts.removeAll()
         renderer.content = card(enabled: false).frame(width: 100, height: 40)
         try #require(renderer.cgImage != nil)
-        #expect(sources.isEmpty)
+        #expect(contexts.isEmpty)
     }
 
     @Test("A domain case named none can be a placeholder")
@@ -59,15 +59,15 @@ struct PresentationTests {
         enum Status { case none, active }
         let data = ViewData<Status?>()
         var rendered = false
-        let view = AsyncContent(unwrapping: data, placeholder: .value(.none)) { status, source in
-            rendered = status == .none && source == .placeholder
+        let view = AsyncContent(unwrapping: data, placeholder: .value(.none)) { status, context in
+            rendered = status == .none && context.isPlaceholder
             return Text("Status")
         }
         try #require(ImageRenderer(content: view).cgImage != nil)
         #expect(rendered)
     }
 
-    @Test("An unchanged content and failure call retains a success after a failed refresh")
+    @Test("Both builders receive the same failure for different retention policies")
     func failedRefresh() async throws {
         enum Offline: Error { case disconnected }
         let data = ViewData<Int>()
@@ -76,25 +76,30 @@ struct PresentationTests {
         #expect(data.phase.kind == .failure)
 
         var retainedValue: Int?
-        var showedFailure = false
+        var inline: AsyncContentFailure?
+        var replacement: AsyncContentFailure?
         let views = VStack {
-            AsyncContent(data) { value, source in
-                retainedValue = source == .retained ? value : nil
+            AsyncContent(data) { value, context in
+                retainedValue = value
+                inline = context.latestFailure
                 return Text(String(value))
-            } failure: { _, _ in
+            } failure: { _ in
                 Text("Offline")
             }
             AsyncContent(data, retaining: .unlessFailure) { value, _ in
                 Text(String(value))
-            } failure: { _, _ in
-                showedFailure = true
+            } failure: { failure in
+                replacement = failure
                 return Text("Offline")
             }
         }
         let renderer = ImageRenderer(content: views)
         try #require(renderer.cgImage != nil)
         #expect(retainedValue == 42)
-        #expect(showedFailure)
+        #expect(inline?.error as? Offline == .disconnected)
+        #expect(replacement?.error as? Offline == .disconnected)
+        #expect(inline?.retry == nil)
+        #expect(replacement?.retry == nil)
     }
 }
 
@@ -107,26 +112,26 @@ private struct ScoreList: View {
     var body: some View {
         List {
             AsyncContent(score) { value, _ in Text(String(value)) }
-            AsyncContent(score) { value, _ in Text(String(value)) } failure: { _, retry in
-                Button("Retry") { retry?() }
+            AsyncContent(score) { value, _ in Text(String(value)) } failure: { failure in
+                if let retry = failure.retry { Button("Retry") { retry() } }
             }
             AsyncContent(score, placeholder: .value(0)) { value, _ in Text(String(value)) }
             AsyncContent(score, placeholder: .value(0), retaining: .always) { value, _ in
                 Text(String(value))
-            } failure: { _, _ in Text("Offline") }
+            } failure: { _ in Text("Offline") }
 
             AsyncContent(optional, placeholder: .value(nil)) { value, _ in Text(String(value ?? 0)) }
             AsyncContent(unwrapping: optional) { value, _ in Text(String(value)) }
             AsyncContent(unwrapping: optional) { value, _ in
                 Text(String(value))
-            } failure: { _, _ in Text("Offline") }
+            } failure: { _ in Text("Offline") }
             AsyncContent(unwrapping: optional, placeholder: .none) { value, _ in
                 Text(String(value))
-            } failure: { _, _ in Text("Offline") }
+            } failure: { _ in Text("Offline") }
             AsyncContent(unwrapping: optional, placeholder: .value(0)) { value, _ in Text(String(value)) }
             AsyncContent(unwrapping: optional, placeholder: .value(0), retaining: .unlessFailure) { value, _ in
                 Text(String(value))
-            } failure: { _, _ in Text("Offline") }
+            } failure: { _ in Text("Offline") }
         }
         .asyncContentAnimations(phase: .default, content: .snappy)
         .phaseTransition(.opacity.animation(.easeInOut))

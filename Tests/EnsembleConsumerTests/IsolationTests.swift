@@ -26,7 +26,6 @@ import Testing
 // Synthesized conformances must work in a consumer without main-actor isolation.
 private nonisolated struct CacheKey: Hashable, Sendable {
     var value: ViewDataAvailability<Int>
-    var source: AsyncContentSource = .latest
     var retention: AsyncContentRetention = .always
     var placeholder: AsyncContentPlaceholder<Int?> = .none
     var reason: ViewDataReloadReason = .automatic
