@@ -404,6 +404,7 @@ struct AsyncContentTests {
         let data = ViewData<Int>()
         let view = AsyncContent(data, placeholder: .value(0)) { _, _ in Text("Value") }
         let empty = try #require(view.rendering.content?.context)
+        #expect(!empty.isLatest)
         #expect(empty.isPlaceholder)
         #expect(!empty.isLoading)
         #expect(empty.latestFailure == nil)
@@ -417,6 +418,7 @@ struct AsyncContentTests {
         data.replace(value: .available(7), error: TestError.expected)
         let retained = try #require(view.rendering.content)
         #expect(retained.value == 7)
+        #expect(!retained.context.isLatest)
         #expect(!retained.context.isPlaceholder && !retained.context.isLoading)
         let failure = try #require(retained.context.latestFailure)
         #expect(failure.error as? TestError == .expected)
@@ -426,6 +428,7 @@ struct AsyncContentTests {
 
         let token = data.beginLoading()
         let retrying = try #require(view.rendering.content?.context)
+        #expect(!retrying.isLatest)
         #expect(retrying.isLoading)
         #expect(retrying.latestFailure?.error as? TestError == .expected)
         data.finishLoading(token)
@@ -434,6 +437,7 @@ struct AsyncContentTests {
         data.removeRetryAction()
         #expect(view.rendering.content?.context.latestFailure?.retry == nil)
         data.set(8)
+        #expect(view.rendering.content?.context.isLatest == true)
         #expect(view.rendering.content?.context.latestFailure == nil)
         data.fail(TestError.subsequent)
         #expect(view.rendering.content?.context.latestFailure?.error as? TestError == .subsequent)
@@ -453,7 +457,9 @@ struct AsyncContentTests {
         #expect(badge.rendering.content?.context.isPlaceholder == true)
 
         data.set([])
+        #expect(rows.rendering.content?.context.isLatest == true)
         data.beginLoading()
+        #expect(rows.rendering.content?.context.isLatest == false)
         #expect(rows.rendering.content?.context.isLoading == true)
         #expect(rows.rendering.content?.value == [])
         data.fail(TestError.expected)
@@ -608,7 +614,7 @@ struct AsyncContentTests {
 
         let presentation = try #require(content.rendering.content)
         #expect(presentation.value == 42)
-        #expect(!presentation.context.isPlaceholder && !presentation.context.isLoading && presentation.context.latestFailure == nil)
+        #expect(presentation.context.isLatest)
     }
 
     @Test("Unwrapping omits a successful nil value")
@@ -630,7 +636,7 @@ struct AsyncContentTests {
 
         let presentation = try #require(content.rendering.content)
         #expect(presentation.value == nil)
-        #expect(!presentation.context.isPlaceholder && !presentation.context.isLoading && presentation.context.latestFailure == nil)
+        #expect(presentation.context.isLatest)
     }
 
     @Test("Empty presentation uses a supplied placeholder immediately")
@@ -754,7 +760,7 @@ struct AsyncContentTests {
         let successfulContent = contentWithoutPlaceholder(data)
         let success = try #require(successfulContent.rendering.content)
         #expect(success.value == 42)
-        #expect(!success.context.isPlaceholder && !success.context.isLoading && success.context.latestFailure == nil)
+        #expect(success.context.isLatest)
 
         data.fail(TestError.expected)
         data.beginLoading()
@@ -846,7 +852,7 @@ struct AsyncContentTests {
 
         let success = try #require(placeholderLoadingContent(data).rendering.content)
         #expect(success.value == 42)
-        #expect(!success.context.isPlaceholder && !success.context.isLoading && success.context.latestFailure == nil)
+        #expect(success.context.isLatest)
 
         continuations[2].finish()
     }

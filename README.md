@@ -226,6 +226,9 @@ available after a failed refresh, [read `context.latestFailure`](docs/presentati
 It supplies the same `AsyncContentFailure` type as the failure builder, including `error` and
 an optional `retry` action.
 
+Use `context.isLatest` to check for the success phase. A cached seed qualifies. A value
+retained during refresh or failure does not.
+
 Pass `placeholder: .value(rows)` for skeletons.
 Use `placeholder: enabled ? .value(rows) : .none` to choose at runtime, including with
 [`unwrapping:`](docs/presentation-policies.md#render-optional-values).

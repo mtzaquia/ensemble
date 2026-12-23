@@ -215,6 +215,7 @@ nonisolated final class SampleAppUITests: XCTestCase {
 
         XCTAssertTrue(element(A11y.cachedRefreshScreen).waitForExistence(timeout: 3))
         XCTAssertTrue(element(A11y.entry(10)).waitForExistence(timeout: 2))
+        XCTAssertTrue(element(A11y.latestSource).exists)
         app.segmentedControls[A11y.cachedRefreshTiming].buttons["Manual"].tap()
 
         tapCachedRefreshControl(A11y.cachedRefreshFailure)
@@ -230,6 +231,7 @@ nonisolated final class SampleAppUITests: XCTestCase {
         revealCachedRefreshEntries()
         XCTAssertTrue(waitForLabelContaining("refresh failed", on: app.staticTexts[A11y.cachedRefreshPhase]))
         XCTAssertTrue(element(A11y.entry(10)).exists, "Seeded content disappeared after failure")
+        XCTAssertTrue(element(A11y.retainedSource).exists)
         XCTAssertTrue(retainedRow.isEnabled)
 
         let retry = app.buttons[A11y.failureRetry("refresh")]
@@ -243,6 +245,7 @@ nonisolated final class SampleAppUITests: XCTestCase {
         revealCachedRefreshEntries()
         XCTAssertTrue(waitForNonExistence(retry))
         XCTAssertTrue(element(A11y.entry(20)).waitForExistence(timeout: 3))
+        XCTAssertTrue(element(A11y.latestSource).exists)
 
         tapCachedRefreshControl(A11y.cachedRefreshDirect)
         revealCachedRefreshEntries()
@@ -534,6 +537,7 @@ private enum A11y {
     static let loadingLabFailsWhenComplete = "sample.loading-lab.fails-when-complete"
     static let loadingLabPhase = "sample.loading-lab.phase"
     static let placeholderSource = "sample.source.placeholder"
+    static let latestSource = "sample.source.latest"
     static let retainedSource = "sample.source.retained"
 
     static let screenReplacementFailure = "sample.screen-replacement.failure"

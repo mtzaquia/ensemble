@@ -133,6 +133,7 @@ The model keeps receiving updates afterward. Each section has its own state and 
 Launch `UI_TESTING --scenario=cached-refresh` for deterministic UI assertions, or open Cached
 refresh from the catalog without `UI_TESTING` for normal interaction. The sample starts with seeded
 successful rows and uses `placeholder: .value(SampleEntry.placeholders)` with the default retention of `.always`.
+The sample uses `context.isLatest` for the Latest badge, including the initial seed.
 
 1. Choose **Manual**, then **Refresh successfully**. The source badge becomes Retained. Read and
    tap the existing rows: they stay visible and interactive for the entire request, with no timer

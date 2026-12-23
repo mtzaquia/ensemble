@@ -36,6 +36,14 @@ public struct AsyncContentFailure {
 /// Use this snapshot to render progress or a refresh failure alongside the value.
 /// A placeholder can appear before loading starts, and real content can stay visible during loading.
 public struct AsyncContentContext {
+    /// Whether the displayed value comes from the current success phase.
+    ///
+    /// A cached seed counts as a success. This is false for placeholders and for
+    /// values retained during a refresh or after a failure.
+    public var isLatest: Bool {
+        !isPlaceholder && !isLoading && latestFailure == nil
+    }
+
     /// Whether the builder received the supplied placeholder instead of a successful value.
     public let isPlaceholder: Bool
 

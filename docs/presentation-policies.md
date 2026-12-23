@@ -20,6 +20,9 @@ The content builder receives a value and an `AsyncContentContext` from the same 
 Both regular and `unwrapping:` calls use the same context.
 
 - `context.isPlaceholder` identifies a fallback supplied by the view. Use it for redaction.
+- `context.isLatest` is true when the phase is `.success`, including a cached seed.
+  During a refresh or after a failure, `latestValue` can still hold the same value
+  while `isLatest` is false.
 - `context.isLoading` tracks a load or refresh in progress. Use it for progress indicators.
 - `context.latestFailure` carries the last unresolved error and its optional retry action
   together as an `AsyncContentFailure`. The failure builder receives that same type.

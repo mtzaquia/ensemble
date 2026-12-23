@@ -54,6 +54,26 @@ struct PresentationTests {
         #expect(contexts.isEmpty)
     }
 
+    @Test("Only a successful nil is latest when both builder values are nil")
+    func latestOptionalValue() async throws {
+        let data = ViewData<Int?>()
+        var latest: Bool?
+        func render() -> some View {
+            AsyncContent(data, placeholder: .value(nil)) { _, context in
+                latest = context.isLatest
+                return Text("Value")
+            }
+        }
+
+        let renderer = ImageRenderer(content: render())
+        try #require(renderer.cgImage != nil)
+        #expect(latest == false)
+        await data.load { nil }
+        renderer.content = render()
+        try #require(renderer.cgImage != nil)
+        #expect(latest == true)
+    }
+
     @Test("A domain case named none can be a placeholder")
     func domainNone() throws {
         enum Status { case none, active }

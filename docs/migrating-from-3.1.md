@@ -27,6 +27,9 @@ For regular and `unwrapping:` calls, change the second content parameter to `Asy
 and the failure parameter to `AsyncContentFailure`. These changes also apply when updating
 from beta.3. A content builder that ignores its second parameter can keep `{ value, _ in … }`.
 
+Replace `source == .latest` with `context.isLatest`. This is true for a successful cache seed
+and becomes false when a refresh starts, even if the same rows stay visible.
+
 In 3.1 a failure builder replaced successful content after a failed refresh. With the new default
 `retaining: .always`, usable content stays visible. Show the retry button alongside those rows
 using [`context.latestFailure`](presentation-policies.md#show-a-failure-alongside-retained-content).

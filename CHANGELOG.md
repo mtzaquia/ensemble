@@ -5,6 +5,8 @@
 - **Breaking change** — Both regular and `unwrapping:` content builders receive
   `AsyncContentContext` in place of `AsyncContentSource`. Use `context.isPlaceholder` for
   redaction, `context.isLoading` for progress and `context.latestFailure` for inline recovery.
+- Replace `source == .latest` with `context.isLatest`. This includes a successful cache seed
+  and excludes placeholders and content retained during refresh or after failure.
 - The failure builder takes one `AsyncContentFailure` with `error` and optional `retry`.
   [Share the same failure view](docs/presentation-policies.md#show-a-failure-alongside-retained-content)
   between a failed first load and a refresh that keeps earlier content visible.

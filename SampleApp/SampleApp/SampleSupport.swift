@@ -137,10 +137,10 @@ struct SampleSourceBadge: View {
     var body: some View {
         if context.isPlaceholder {
             badge("Placeholder", color: .secondary, id: SampleAppAccessibility.placeholderSource)
-        } else if context.isLoading || context.latestFailure != nil {
-            badge("Retained", color: .orange, id: SampleAppAccessibility.retainedSource)
-        } else {
+        } else if context.isLatest {
             badge("Latest", color: .green, id: SampleAppAccessibility.latestSource)
+        } else {
+            badge("Retained", color: .orange, id: SampleAppAccessibility.retainedSource)
         }
     }
 
